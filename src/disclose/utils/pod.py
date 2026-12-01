@@ -411,7 +411,7 @@ def process_feeding_buzz_threshold(
             .astype(int)
         )
     else:
-        msg = "This species is not supported"
+        msg = f"Species `{species.lower()}` is not supported"
         raise ValueError(msg)
 
     df_buzz = df.groupby(["Datetime"])["Buzz"].sum().reset_index()
