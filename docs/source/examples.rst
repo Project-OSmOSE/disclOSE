@@ -33,15 +33,9 @@ The examples use a small set of result files stored in ``docs/source/_static``. 
 
 ===========
 
-.. topic:: :doc:`Process raw POD data<example_pod_format_data>`
+.. topic:: :doc:`POD data<example_pod>`
 
-    Load raw data from a POD and convert it into an APLOSE formatted file.
-
-===========
-
-.. topic:: :doc:`Plot POD data and process feeding buzz<example_pod_plot>`
-
-    Plot POD data and process corresponding feeding buzz data.
+    Load raw data from a POD, plot and process it.
 
 
 .. toctree ::
@@ -51,5 +45,4 @@ The examples use a small set of result files stored in ``docs/source/_static``. 
     example_HF
     example_LF
     example_glider
-    example_pod_format_data
-    example_pod_plot
+    example_pod
