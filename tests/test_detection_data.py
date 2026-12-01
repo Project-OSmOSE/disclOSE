@@ -157,6 +157,103 @@ def test_add_dpm_ignores_other_annotators(tmp_path: Path) -> None:
     assert data.df["dpm_count"].isna().all()
 
 
+def test_process_feeding_buzz_can_run_twice(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    data.config.timebin_new = Timedelta(minutes=1)
+    filtered_buzz = DataFrame({
+        "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
+        "fbm_count_threshold": [1],
+    })
+
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: DataFrame(),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.process_feeding_buzz_threshold",
+        lambda df, species: filtered_buzz.copy(),
+    )
+
+    data.process_feeding_buzz(Path("unused"), "threshold")
+    first_result = data.df.copy()
+    data.process_feeding_buzz(Path("unused"), "threshold")
+
+    assert data.df.equals(first_result)
+    assert "fbm_count_threshold" in data.df
+    assert "FBR_threshold" in data.df
+
+
+def test_process_feeding_buzz_gmm(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    data.config.timebin_new = Timedelta(minutes=1)
+    pod_data = DataFrame({"click": [1]})
+    filtered_buzz = DataFrame({
+        "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
+        "fbm_count_gmm": [1],
+    })
+
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: pod_data,
+    )
+
+    def process_gmm(df: DataFrame, comp: int) -> DataFrame:
+        assert df.equals(pod_data)
+        assert comp == 2
+        return filtered_buzz.copy()
+
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.process_feeding_buzz_gmm",
+        process_gmm,
+    )
+
+    result = data.process_feeding_buzz(Path("unused"), "gmm", comp=2)
+
+    assert result.equals(filtered_buzz)
+    expected_bin = data.df["start_datetime"].eq(
+        filtered_buzz["start_datetime"].iloc[0],
+    )
+    assert expected_bin.any()
+    expected_counts = [1] * expected_bin.sum()
+    assert data.df.loc[expected_bin, "fbm_count_gmm"].tolist() == expected_counts
+    assert data.df.loc[expected_bin, "FBR_gmm"].tolist() == expected_counts
+
+
+def test_process_feeding_buzz_rejects_unsupported_method_before_processing(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: pytest.fail("DPM processing should not run"),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: pytest.fail("POD files should not be loaded"),
+    )
+
+    with pytest.raises(ValueError, match="Method unsupported not supported"):
+        data.process_feeding_buzz(Path("unused"), "unsupported")
+
+
 @pytest.mark.parametrize(
     ("value", "expected_msg"),
     [

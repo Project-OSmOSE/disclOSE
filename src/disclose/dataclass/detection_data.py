@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from copy import copy as _copy
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import matplotlib.dates as mdates
@@ -58,6 +59,11 @@ from disclose.utils.metric import (
     ConfusionMatrix,
     Scores,
     detection_perf,
+)
+from disclose.utils.pod import (
+    load_pod_folder,
+    process_feeding_buzz_threshold,
+    process_feeding_buzz_gmm,
 )
 from disclose.utils.visualisation import (
     add_sunrise_sunset,
@@ -737,6 +743,70 @@ class DetectionData:
                 ]
 
                 self.df.loc[df_sel.index, "dpm_count"] = dpm_values
+
+    def process_feeding_buzz(
+        self,
+        folder: Path,
+        method: str,
+        comp: int = 3,
+    ) -> DataFrame:
+        """Process POD feeding-buzz detections and calculate the FBR.
+
+        Parameters
+        ----------
+        folder: Path
+            Folder containing POD result files.
+        method: str
+            Processing method: ``"threshold"`` or ``"gmm"``.
+        comp: int
+            Number of GMM components, when ``method`` is ``"gmm"``.
+
+        Returns
+        -------
+        DataFrame
+            Processed feeding-buzz detections.
+
+        """
+        if method not in {"threshold", "gmm"}:
+            msg = f"Method {method} not supported."
+            raise ValueError(msg)
+
+        self.add_dpm()
+        data_buzz = load_pod_folder(folder, "txt")
+
+        if method == "threshold":
+            filtered_buzz = process_feeding_buzz_threshold(
+                df=data_buzz,
+                species=self.label,
+            )
+        elif method == "gmm":
+            filtered_buzz = process_feeding_buzz_gmm(
+                df=data_buzz,
+                comp=comp,
+            )
+
+        reshaped_buzz = filtered_buzz.copy()
+        reshaped_buzz["start_datetime"] = reshaped_buzz["start_datetime"].dt.floor(
+            self.config.timebin_new,
+        )
+        sum_buzz = (
+            reshaped_buzz
+            .groupby("start_datetime")[f"fbm_count_{method}"]
+            .sum()
+            .reset_index()
+            .fillna(0)
+        )
+
+        buzz_counts = sum_buzz.set_index("start_datetime")[f"fbm_count_{method}"]
+        self.df[f"fbm_count_{method}"] = self.df["start_datetime"].map(buzz_counts)
+        self.df[f"FBR_{method}"] = self.df[f"fbm_count_{method}"] / self.df["dpm_count"]
+
+        rows_over_one = (self.df[f"FBR_{method}"] > 1).sum()
+        if rows_over_one:
+            msg = f"{rows_over_one} rows have FBR > 1."
+            raise ValueError(msg)
+
+        return filtered_buzz
 
 
 class PlotAccessor:

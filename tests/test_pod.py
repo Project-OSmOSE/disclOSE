@@ -14,6 +14,7 @@ from pandas import DataFrame, Series, Timedelta, Timestamp
 
 from disclose.utils.pod import (
     _mixture_density,
+    _process_txt_data,
     _shade_missing_bars,
     calendar,
     cluster_info,
@@ -22,13 +23,13 @@ from disclose.utils.pod import (
     fit_gmm,
     _get_feeding_buzz_timestamp,
     get_group_colors,
-    gmm_feeding_buzz,
+    process_feeding_buzz_gmm,
     load_pod_folder,
     percent_barplot,
     percent_calc,
     plot_gmm_ici,
     pod2aplose,
-    get_feeding_buzz,
+    process_feeding_buzz_threshold,
     process_timelost,
 )
 
@@ -136,7 +137,7 @@ def test_folder_single_txt(
 ) -> None:
     """Test processing a single CSV file."""
     monkeypatch.setattr(
-        "disclose.utils.pod.get_feeding_buzz",
+        "disclose.utils.pod.process_feeding_buzz_threshold",
         lambda df, species: df,
     )
     txt_file = tmp_path / "click_folder" / "click_dataframe.txt"
@@ -465,7 +466,7 @@ def test_fit_gmm_output(sample_fb: DataFrame) -> None:
             id="valid-species-delphinid",
         ),
         pytest.param(
-            "elephant",
+            "platypus",
             DataFrame({
                 "Datetime": [
                     Timestamp("2020-04-16 00:06:32.327605"),
@@ -487,13 +488,13 @@ def test_species_clustering(
     """Mocked read_csv to test load_pod_folder column validation."""
     if should_raise:
         with pytest.raises((ValueError, KeyError)):
-            get_feeding_buzz(df=mocked_df, species=mocked_species, tz=pytz.utc)
+            process_feeding_buzz_threshold(df=mocked_df, species=mocked_species)
         return
 
-    result = get_feeding_buzz(df=mocked_df, species=mocked_species, tz=pytz.utc)
+    result = process_feeding_buzz_threshold(df=mocked_df, species=mocked_species)
 
     assert isinstance(result, DataFrame)
-    assert list(result.columns) == ["datetime", "buzz", "fbm_count"]
+    assert list(result.columns) == ["start_datetime", "buzz", "fbm_count_threshold"]
     assert len(result) == 1
 
 
@@ -557,6 +558,36 @@ def test_get_feeding_buzz_datetime(
 def test_get_feeding_buzz_datetime_invalid() -> None:
     with pytest.raises(ExceptionGroup, match="Could not convert"):
         _get_feeding_buzz_timestamp(Series({"Minute": "invalid", "microsec": 10}))
+
+
+def test_process_txt_data_with_mixed_minute_formats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DataFrame({
+        "Minute": ["25/1/2019 11:45", 1, 1],
+        "microsec": [500_000, 250_000, 250_000],
+        "value": ["text", "numeric", "numeric"],
+    })
+
+    def reject_apply(*args: object, **kwargs: object) -> None:
+        pytest.fail("TXT processing should not use row-wise DataFrame.apply")
+
+    monkeypatch.setattr(DataFrame, "apply", reject_apply)
+
+    result = _process_txt_data(data)
+
+    assert result["Datetime"].tolist() == [
+        Timestamp("1899-12-30 00:01:00.250"),
+        Timestamp("2019-01-25 11:45:00.500"),
+    ]
+    assert result["value"].tolist() == ["numeric", "text"]
+
+
+def test_process_txt_data_invalid_minute() -> None:
+    data = DataFrame({"Minute": ["invalid"], "microsec": [10]})
+
+    with pytest.raises(ExceptionGroup, match="Could not convert"):
+        _process_txt_data(data)
 
 
 def test_compute_ici() -> None:
@@ -662,9 +693,9 @@ def test_gmm_feeding_buzz(monkeypatch: pytest.MonkeyPatch) -> None:
         "disclose.utils.pod.fit_gmm",
         lambda df, comp: (clustered.copy(), array([[0.0]]), None),
     )
-    result = gmm_feeding_buzz(DataFrame(), comp=2)
-    assert result["Buzz"].tolist() == [2.0, 0.0]
-    assert result["fbm_count"].tolist() == [1, 0]
+    result = process_feeding_buzz_gmm(DataFrame(), comp=2)
+    assert result["buzz"].tolist() == [2.0, 0.0]
+    assert result["fbm_count_gmm"].tolist() == [1, 0]
     assert result["start_datetime"].tolist() == [
         Timestamp("2024-01-01 12:00", tz="UTC"),
         Timestamp("2024-01-01 12:01", tz="UTC"),

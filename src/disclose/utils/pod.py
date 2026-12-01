@@ -31,6 +31,7 @@ from pandas import (
     read_csv,
     to_datetime,
     to_numeric,
+    to_timedelta,
 )
 import pytz
 from scipy import stats
@@ -186,7 +187,29 @@ def _filter_csv_data(data: DataFrame) -> DataFrame:
 
 def _process_txt_data(data: DataFrame) -> DataFrame:
     """Process TXT data with datetime conversion."""
-    data["Datetime"] = data.apply(_get_feeding_buzz_timestamp, axis=1)
+    minute = data["Minute"]
+    minute_numeric = to_numeric(minute, errors="coerce")
+    numeric_mask = minute_numeric.notna()
+
+    numeric_timestamps = Timestamp("1899-12-30") + to_timedelta(
+        minute_numeric,
+        unit="minutes",
+        errors="coerce",
+    )
+    text_timestamps = to_datetime(
+        minute.where(~numeric_mask).astype("string"),
+        format="%d/%m/%Y %H:%M",
+        errors="coerce",
+    )
+    data["Datetime"] = numeric_timestamps.where(numeric_mask, text_timestamps) + (
+        to_timedelta(data["microsec"], unit="microseconds", errors="coerce")
+    )
+
+    invalid_timestamps = data["Datetime"].isna()
+    if invalid_timestamps.any():
+        invalid_row = data.iloc[invalid_timestamps.to_numpy().nonzero()[0][0]]
+        _get_feeding_buzz_timestamp(invalid_row)
+
     return data.drop_duplicates().sort_values(by=["Datetime"]).reset_index(drop=True)
 
 
@@ -214,77 +237,6 @@ def _get_feeding_buzz_timestamp(row: Series) -> Timestamp:
 
     msg = "Could not convert feeding buzz timestamp."
     raise ExceptionGroup(msg, exceptions)
-
-
-def get_feeding_buzz(
-    df: DataFrame,
-    species: str,
-    tz: pytz.timezone,
-) -> DataFrame:
-    """Classify inter-click intervals and summarize buzz events by minute.
-
-    An interval is marked as a buzz when it is no longer than the species-specific
-    threshold: 20 ms for ``delphinid``, 10 ms for ``porpoise``, or 5 ms for
-    ``commerson``. The input DataFrame is modified in place.
-
-    Parameters
-    ----------
-    df: DataFrame
-        Feeding-buzz detections with a ``Datetime`` column.
-    species: str
-        One of ``"delphinid"``, ``"porpoise"``, or ``"commerson"``.
-    tz: pytz.timezone
-        Timezone to localize the timestamps.
-
-    Returns
-    -------
-    DataFrame
-        One row per minute, with the summed ``Buzz`` intervals and ``fbm_count``
-        flag indicating whether the minute contains any buzz interval.
-
-    """
-    df["ICI"] = df["Datetime"].diff()
-    df["Datetime"] = df["Datetime"].dt.floor("min")
-
-    if species.lower() == "delphinid":  # Herzing et al., 2014
-        df["Buzz"] = (
-            df["ICI"]
-            .between(
-                Timedelta(0),
-                Timedelta(seconds=0.02),
-            )
-            .astype(int)
-        )
-    elif species.lower() == "porpoise":  # Nuuttila et al., 2013
-        df["Buzz"] = (
-            df["ICI"]
-            .between(
-                Timedelta(0),
-                Timedelta(seconds=0.01),
-            )
-            .astype(int)
-        )
-    elif species.lower() == "commerson":  # Reyes Reyes et al., 2015
-        df["Buzz"] = (
-            df["ICI"]
-            .between(
-                Timedelta(0),
-                Timedelta(seconds=0.005),
-            )
-            .astype(int)
-        )
-    else:
-        msg = "This species is not supported"
-        raise ValueError(msg)
-
-    df_buzz = df.groupby(["Datetime"])["Buzz"].sum().reset_index()
-    df_buzz["fbm_count"] = to_numeric(
-        df_buzz["Buzz"] != 0,
-        downcast="integer",
-    ).astype(int)
-    df_buzz["Datetime"] = [dt.tz_localize(tz) for dt in df_buzz["Datetime"]]
-
-    return df_buzz.rename(columns={"Buzz": "buzz", "Datetime": "datetime"})
 
 
 def compute_ici(df: DataFrame) -> DataFrame:
@@ -362,7 +314,10 @@ def _mixture_density(gmm: GaussianMixture, x_range: ndarray) -> ndarray:
     return density
 
 
-def gmm_feeding_buzz(df: DataFrame, comp: int) -> DataFrame:
+def process_feeding_buzz_gmm(
+    df: DataFrame,
+    comp: int,
+) -> DataFrame:
     """Categorize ICIs with a GMM and aggregate foraging activity per minute.
 
     From Pirotta et al., 2014.
@@ -383,20 +338,90 @@ def gmm_feeding_buzz(df: DataFrame, comp: int) -> DataFrame:
     """
     df, _, _ = fit_gmm(df, comp)
 
-    df["Buzz"] = nan
-    df.loc[df["cluster"] == 0, "Buzz"] = 1
+    df["buzz"] = nan
+    df.loc[df["cluster"] == 0, "buzz"] = 1
     df["start_datetime"] = df["Datetime"].dt.floor("min")
 
-    df_buzz = df.groupby("start_datetime")["Buzz"].sum().reset_index()
-    df_buzz["fbm_count"] = to_numeric(df_buzz["Buzz"] != 0, downcast="integer").astype(
+    df_buzz = df.groupby("start_datetime")["buzz"].sum().reset_index()
+    df_buzz["fbm_count_gmm"] = to_numeric(
+        df_buzz["buzz"] != 0, downcast="integer"
+    ).astype(
         int,
     )
 
-    df_buzz["start_datetime"] = df_buzz["start_datetime"].apply(
-        lambda x: strftime_osmose_format(x)
-    )
-    df_buzz["start_datetime"] = to_datetime(df_buzz["start_datetime"])
+    df_buzz["start_datetime"] = [
+        dt.tz_localize(pytz.utc) for dt in df_buzz["start_datetime"]
+    ]
+
     return df_buzz
+
+
+def process_feeding_buzz_threshold(
+    df: DataFrame,
+    species: str,
+) -> DataFrame:
+    """Classify inter-click intervals and summarize buzz events by minute.
+
+    An interval is marked as a buzz when it is no longer than the species-specific
+    threshold: 20 ms for ``delphinid``, 10 ms for ``porpoise``, or 5 ms for
+    ``commerson``. The input DataFrame is modified in place.
+
+    Parameters
+    ----------
+    df: DataFrame
+        Feeding-buzz detections with a ``Datetime`` column.
+    species: str
+        One of ``"delphinid"``, ``"porpoise"``, or ``"commerson"``.
+
+    Returns
+    -------
+    DataFrame
+        One row per minute, with the summed ``Buzz`` intervals and ``fbm_count``
+        flag indicating whether the minute contains any buzz interval.
+
+    """
+    df["ICI"] = df["Datetime"].diff()
+    df["Datetime"] = df["Datetime"].dt.floor("min")
+
+    if species.lower() == "delphinid":  # Herzing et al., 2014
+        df["Buzz"] = (
+            df["ICI"]
+            .between(
+                Timedelta(0),
+                Timedelta(seconds=0.02),
+            )
+            .astype(int)
+        )
+    elif species.lower() == "porpoise":  # Nuuttila et al., 2013
+        df["Buzz"] = (
+            df["ICI"]
+            .between(
+                Timedelta(0),
+                Timedelta(seconds=0.01),
+            )
+            .astype(int)
+        )
+    elif species.lower() == "commerson":  # Reyes Reyes et al., 2015
+        df["Buzz"] = (
+            df["ICI"]
+            .between(
+                Timedelta(0),
+                Timedelta(seconds=0.005),
+            )
+            .astype(int)
+        )
+    else:
+        msg = "This species is not supported"
+        raise ValueError(msg)
+
+    df_buzz = df.groupby(["Datetime"])["Buzz"].sum().reset_index()
+    df_buzz["fbm_count_threshold"] = to_numeric(
+        df_buzz["Buzz"] != 0,
+        downcast="integer",
+    ).astype(int)
+    df_buzz["Datetime"] = [dt.tz_localize(pytz.utc) for dt in df_buzz["Datetime"]]
+
+    return df_buzz.rename(columns={"Buzz": "buzz", "Datetime": "start_datetime"})
 
 
 def plot_gmm_ici(df: DataFrame, comp: int) -> tuple[plt.Figure, plt.Axes]:
