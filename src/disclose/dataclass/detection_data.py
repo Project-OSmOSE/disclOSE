@@ -22,17 +22,18 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator
 from pandas import (
+    NA,
     DataFrame,
     MultiIndex,
     Timedelta,
     concat,
+    cut,
     date_range,
     isna,
-    to_datetime,
-    NA,
-    cut,
     read_csv,
+    to_datetime,
 )
 from pandas.tseries import offsets
 
@@ -40,19 +41,20 @@ from disclose.dataclass.detection_config import DetectionConfig
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import (
     add_season_period,
+    build_time_vector,
     get_count,
     get_labels_and_annotators,
     get_sun_times,
-    build_time_vector,
+    get_time_range_and_bin_size,
 )
 from disclose.utils.filtering import (
+    _build_detection_vector,
     get_annotators,
     get_dataset,
     get_labels,
     get_max_time,
     get_timezone,
     load_detections,
-    _build_detection_vector,
 )
 from disclose.utils.metric import (
     Classification,
@@ -62,8 +64,8 @@ from disclose.utils.metric import (
 )
 from disclose.utils.pod import (
     load_pod_folder,
-    process_feeding_buzz_threshold,
     process_feeding_buzz_gmm,
+    process_feeding_buzz_threshold,
 )
 from disclose.utils.visualisation import (
     add_sunrise_sunset,
@@ -74,10 +76,11 @@ from disclose.utils.visualisation import (
     plot_annotator_agreement,
     polar,
     scatter,
+    set_plot_title,
+    set_y_axis_to_percentage,
     shade_no_effort,
     timeline,
     update_legend,
-    set_plot_title,
 )
 
 if TYPE_CHECKING:
@@ -871,6 +874,10 @@ class PlotAccessor:
         ax: Axes,
         x_ticks_res: Timedelta | BaseOffset | None = None,
         date_format: str | None = "%Y-%m-%d",
+        *,
+        percentage: bool = False,
+        y_upper_limit: float | None = None,
+        y_ticks_res: float | None = None,
     ) -> Axes:
         """Configure a Matplotlib axis for a time-based plot.
 
@@ -881,14 +888,45 @@ class PlotAccessor:
         x_ticks_res: int | Timedelta | BaseOffset | None
             Optional resolution of the x-axis major ticks. Integers are treated
             as seconds; ``None`` leaves the locator unchanged.
+        y_ticks_res: float | None
+            Optional interval between major y-axis ticks on a histogram. Requires
+            a histogram already plotted on ``ax`` and must be greater than 0; when
+            ``percentage`` is ``True``, the interval is in percentage points.
         date_format: str
             Date format of the x-axis tick labels (e.g. ``"%b"``, ``"%Y-%m-%d %H:%M"``).
+        percentage: bool
+            Whether to format the y-axis as a percentage of the theoretical maximum
+            detections per histogram bin. Requires a histogram already plotted on
+            ``ax``.
+        y_upper_limit: float | None
+            Optional upper limit for the y-axis of a histogram. Requires a histogram
+            already plotted on ``ax`` and must be greater than 0, and at most 100
+            when ``percentage`` is ``True``.
+
 
         Returns
         -------
         The configured Axes.
 
         """
+        if y_upper_limit is not None:
+            if not y_upper_limit > 0:
+                msg = "`y_upper_limit` must be greater than 0."
+                raise ValueError(msg)
+            if percentage and y_upper_limit > 100:
+                msg = "`y_upper_limit` must be at most 100 when `percentage=True`."
+                raise ValueError(msg)
+        if y_ticks_res is not None and not y_ticks_res > 0:
+            msg = "`y_ticks_res` must be greater than 0."
+            raise ValueError(msg)
+
+        max_val = getattr(ax, "_disclose_histogram_max_val", None)
+        if (
+            percentage or y_upper_limit is not None or y_ticks_res is not None
+        ) and max_val is None:
+            msg = "Y-axis options require a histogram already plotted on `ax`."
+            raise ValueError(msg)
+
         start, end = self._data.start_datetime, self._data.end_datetime
 
         ax.set_xlim(start, end)
@@ -911,6 +949,18 @@ class PlotAccessor:
             axis="both",
             zorder=1,
         )
+
+        if percentage:
+            set_y_axis_to_percentage(ax, max_val)
+
+        if y_upper_limit is not None:
+            upper_limit = max_val * y_upper_limit / 100 if percentage else y_upper_limit
+            ax.set_ylim(top=upper_limit)
+
+        if y_ticks_res is not None:
+            tick_interval = max_val * y_ticks_res / 100 if percentage else y_ticks_res
+            ax.yaxis.set_major_locator(MultipleLocator(tick_interval))
+
         return ax
 
     def feature(
@@ -1051,6 +1101,8 @@ class PlotAccessor:
         labels, annotators = get_labels_and_annotators(data.filter_df(annotator, label))
 
         total_rank = len(labels)
+        percentage_max_val = 0.0
+        ax._disclose_histogram_max_val = None  # ruff: ignore[private-member-access]
 
         for i, (ann, lbl) in enumerate(zip(annotators, labels, strict=True)):
             df_filtered = data.filter_df(ann, lbl)
@@ -1059,6 +1111,15 @@ class PlotAccessor:
                 continue
 
             bin_res = get_max_time(df_filtered)
+            _, bin_size_dt = get_time_range_and_bin_size(
+                df_filtered["start_datetime"].tolist(),
+                bin_size,
+            )
+            if bin_res is not None and bin_res > Timedelta(0):
+                percentage_max_val = max(
+                    percentage_max_val,
+                    bin_size_dt / bin_res,
+                )
 
             if color:
                 kwargs["color"] = color[i]
@@ -1079,6 +1140,9 @@ class PlotAccessor:
                 total=total_rank,
                 **kwargs,
             )
+
+        if percentage_max_val > 0:
+            ax._disclose_histogram_max_val = percentage_max_val  # ruff: ignore[private-member-access]
 
         set_plot_title(ax, annotators, labels)
         update_legend(ax)

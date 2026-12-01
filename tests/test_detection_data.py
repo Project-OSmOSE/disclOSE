@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import pytest
 import pytz
 from matplotlib.axes import Axes
+from matplotlib.ticker import MultipleLocator
 from pandas import DataFrame, Timedelta, Timestamp
 from pandas.tseries import frequencies
 
@@ -385,6 +386,172 @@ def test_set_ax_uses_2hour_locator(sample_df: DataFrame) -> None:
     locator = ax.xaxis.get_major_locator()
     assert isinstance(locator, mdates.HourLocator)
     assert locator._get_interval() == 2  # ruff: ignore[magic-value-comparison]
+
+
+def test_set_ax_percentage_uses_full_histogram_bin_size(sample_df: DataFrame) -> None:
+    df = sample_df.copy()
+    df["end_time"] = 3600
+    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label=["lbl1", "lbl2"],
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, percentage=True)
+
+    formatter = ax.yaxis.get_major_formatter()
+    assert formatter(12, None) == "50%"
+    assert formatter(24, None) == "100%"
+    assert ax.get_ylabel() == "Detections (1h) (%)"
+    plt.close(ax.figure)
+
+
+def test_set_ax_percentage_requires_histogram(sample_df: DataFrame) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(
+        ValueError,
+        match="Y-axis options require a histogram already plotted on `ax`.",
+    ):
+        data.plot.set_ax(ax, percentage=True)
+
+    plt.close(ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("y_upper_limit", 10), ("y_ticks_res", 5)],
+)
+def test_set_ax_y_axis_options_require_histogram(
+    sample_df: DataFrame,
+    option: str,
+    value: float,
+) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(
+        ValueError,
+        match="Y-axis options require a histogram already plotted on `ax`.",
+    ):
+        data.plot.set_ax(ax, **{option: value})
+
+    plt.close(ax.figure)
+
+
+def test_set_ax_y_upper_limit(sample_df: DataFrame) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label="lbl1",
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, y_upper_limit=10)
+
+    assert ax.get_ylim()[1] == 10
+    plt.close(ax.figure)
+
+
+def test_set_ax_y_ticks_res(sample_df: DataFrame) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label="lbl1",
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, y_ticks_res=5)
+
+    locator = ax.yaxis.get_major_locator()
+    assert isinstance(locator, MultipleLocator)
+    assert locator.tick_values(0, 20).tolist() == [-5, 0, 5, 10, 15, 20, 25]
+    plt.close(ax.figure)
+
+
+def test_set_ax_percentage_y_ticks_res(sample_df: DataFrame) -> None:
+    df = sample_df.copy()
+    df["end_time"] = 3600
+    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label=["lbl1", "lbl2"],
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, percentage=True, y_ticks_res=25)
+
+    locator = ax.yaxis.get_major_locator()
+    assert isinstance(locator, MultipleLocator)
+    assert locator.tick_values(0, 24).tolist() == [-6, 0, 6, 12, 18, 24, 30]
+    assert ax.yaxis.get_major_formatter()(6, None) == "25%"
+    plt.close(ax.figure)
+
+
+@pytest.mark.parametrize("y_ticks_res", [0, -1])
+def test_set_ax_rejects_invalid_y_ticks_res(
+    sample_df: DataFrame,
+    y_ticks_res: float,
+) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(ValueError, match="y_ticks_res"):
+        data.plot.set_ax(ax, y_ticks_res=y_ticks_res)
+
+    plt.close(ax.figure)
+
+
+def test_set_ax_percentage_y_upper_limit(sample_df: DataFrame) -> None:
+    df = sample_df.copy()
+    df["end_time"] = 3600
+    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label=["lbl1", "lbl2"],
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, percentage=True, y_upper_limit=50)
+
+    assert ax.get_ylim()[1] == 12
+    formatter = ax.yaxis.get_major_formatter()
+    assert formatter(12, None) == "50%"
+    plt.close(ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("percentage", "y_upper_limit"),
+    [(False, 0), (False, -1), (True, 0), (True, -1), (True, 101)],
+)
+def test_set_ax_rejects_invalid_y_upper_limit(
+    sample_df: DataFrame,
+    percentage: bool,
+    y_upper_limit: float,
+) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(ValueError, match="y_upper_limit"):
+        data.plot.set_ax(
+            ax,
+            percentage=percentage,
+            y_upper_limit=y_upper_limit,
+        )
+
+    plt.close(ax.figure)
 
 
 def test_histo(sample_csv_result: DataFrame, recording_planning_csv: DataFrame) -> None:

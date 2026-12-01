@@ -487,8 +487,11 @@ def test_species_clustering(
 ) -> None:
     """Mocked read_csv to test load_pod_folder column validation."""
     if should_raise:
-        with pytest.raises((ValueError, KeyError)):
+        with pytest.raises(ValueError) as exc_info:
             process_feeding_buzz_threshold(df=mocked_df, species=mocked_species)
+        assert str(exc_info.value) == (
+            f"Species `{mocked_species.lower()}` is not supported"
+        )
         return
 
     result = process_feeding_buzz_threshold(df=mocked_df, species=mocked_species)
