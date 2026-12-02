@@ -805,6 +805,9 @@ class DetectionData:
         self.df[f"fbm_count_{method}"] = detection_bins.map(buzz_counts)
         self.df[f"FBR_{method}"] = self.df[f"fbm_count_{method}"] / self.df["dpm_count"]
 
+        filtered_buzz[f"dpm_count_{method}"] = self.df["dpm_count"]
+        filtered_buzz[f"FBR_{method}"] = self.df[f"FBR_{method}"]
+
         rows_over_one = (self.df[f"FBR_{method}"] > 1).sum()
         if rows_over_one:
             msg = f"{rows_over_one} rows have FBR > 1."

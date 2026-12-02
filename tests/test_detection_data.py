@@ -240,6 +240,8 @@ def test_process_feeding_buzz_gmm(
     filtered_buzz = DataFrame({
         "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
         "fbm_count_gmm": [1],
+        "dpm_count_gmm": [1],
+        "FBR_gmm": 1 / 1,
     })
 
     monkeypatch.setattr(
