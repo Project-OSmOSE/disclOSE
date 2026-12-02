@@ -192,6 +192,44 @@ def test_process_feeding_buzz_can_run_twice(
     assert "FBR_threshold" in data.df
 
 
+def test_process_feeding_buzz_warns_when_fbr_exceeds_one(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    data.config.timebin_new = Timedelta(minutes=1)
+    buzz_start = Timestamp("2025-01-25 06:20:00", tz="UTC")
+    filtered_buzz = DataFrame({
+        "start_datetime": [buzz_start],
+        "fbm_count_threshold": [2],
+    })
+    expected_rows_over_one = (
+        data.df["start_datetime"].dt.floor("1min").eq(buzz_start).sum()
+    )
+
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: DataFrame(),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.process_feeding_buzz_threshold",
+        lambda df, species: filtered_buzz.copy(),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        data.process_feeding_buzz(Path("unused"), "threshold")
+
+    assert caplog.messages == [
+        f"{expected_rows_over_one} rows have FBR > 1.",
+    ]
+
+
 def test_process_feeding_buzz_gmm(
     sample_df: DataFrame,
     monkeypatch: pytest.MonkeyPatch,
@@ -1121,7 +1159,7 @@ def test_scatter_plot(sample_csv_result: Path, recording_planning_csv: Path) -> 
     assert len(ax.lines) == 0
     assert not isinstance(ax.xaxis.get_major_formatter(), mdates.DateFormatter)
 
-    obj.plot.set_ax(ax, x_ticks_res=Timedelta("12h"))
+    obj.plot.set_ax(ax, x_ticks_res=Timedelta("12h"), date_format="%b %y")
     assert isinstance(ax.xaxis.get_major_formatter(), mdates.DateFormatter)
 
     obj.plot.feature(

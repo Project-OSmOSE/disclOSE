@@ -801,13 +801,14 @@ class DetectionData:
         )
 
         buzz_counts = sum_buzz.set_index("start_datetime")[f"fbm_count_{method}"]
-        self.df[f"fbm_count_{method}"] = self.df["start_datetime"].map(buzz_counts)
+        detection_bins = self.df["start_datetime"].dt.floor(self.config.timebin_new)
+        self.df[f"fbm_count_{method}"] = detection_bins.map(buzz_counts)
         self.df[f"FBR_{method}"] = self.df[f"fbm_count_{method}"] / self.df["dpm_count"]
 
         rows_over_one = (self.df[f"FBR_{method}"] > 1).sum()
         if rows_over_one:
             msg = f"{rows_over_one} rows have FBR > 1."
-            raise ValueError(msg)
+            logger.warning(msg)
 
         return filtered_buzz
 
@@ -873,7 +874,7 @@ class PlotAccessor:
         self,
         ax: Axes,
         x_ticks_res: Timedelta | BaseOffset | None = None,
-        date_format: str | None = "%Y-%m-%d",
+        date_format: str | None = None,
         *,
         percentage: bool = False,
         y_upper_limit: float | None = None,
@@ -936,12 +937,13 @@ class PlotAccessor:
                 _get_locator_from_offset(offset=x_ticks_res),
             )
 
-        ax.xaxis.set_major_formatter(
-            mdates.DateFormatter(
-                fmt=date_format,
-                tz=None if start is None else start.tz,
-            ),
-        )
+        if date_format:
+            ax.xaxis.set_major_formatter(
+                mdates.DateFormatter(
+                    fmt=date_format,
+                    tz=None if start is None else start.tz,
+                ),
+            )
 
         ax.grid(
             linestyle="--",
@@ -1015,6 +1017,20 @@ class PlotAccessor:
                 msg = "Season and effort features are not supported on polar plots."
                 raise ValueError(msg)
 
+        if effort:
+            effort_bin_size = bin_size or get_max_time(data.df)
+            if effort_bin_size is None:
+                msg = "Detection data are required to show recording effort."
+                raise ValueError(msg)
+            observed = RecordingEffort.from_config(
+                config=data.config,
+                bin_size=effort_bin_size,
+            )
+            data._start_datetime = observed.counts.index[0].left
+            data._end_datetime = observed.counts.index[-1].right
+            self.set_ax(ax=ax)
+            shade_no_effort(ax=ax, observed=observed)
+
         if season:
             if lat is None:
                 msg = "Latitude must be provided."
@@ -1035,17 +1051,6 @@ class PlotAccessor:
                     msg = "Several timezones not supported."
                     raise ValueError(msg)
                 add_sunrise_sunset(ax, lat, lon, tz)
-
-        if effort:
-            effort_bin_size = bin_size or get_max_time(data.df)
-            if effort_bin_size is None:
-                msg = "Detection data are required to show recording effort."
-                raise ValueError(msg)
-            observed = RecordingEffort.from_config(
-                config=data.config,
-                bin_size=effort_bin_size,
-            )
-            shade_no_effort(ax=ax, observed=observed)
 
         update_legend(ax)
         if not legend:
