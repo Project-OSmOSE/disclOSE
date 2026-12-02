@@ -671,7 +671,7 @@ requires-dist = [
     { name = "gpxpy", specifier = ">=1.6.2" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },
-    { name = "osekit", specifier = ">=1.5.1" },
+    { name = "osekit", specifier = ">=1.6.0" },
     { name = "pandas", specifier = ">=3.1.1" },
     { name = "pypamguard", specifier = ">=1.0.0" },
     { name = "pytz", specifier = ">=2026.6" },
@@ -1785,7 +1785,7 @@ wheels = [
 
 [[package]]
 name = "osekit"
-version = "1.5.1"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
@@ -1800,9 +1800,9 @@ dependencies = [
     { name = "soxr" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/60/52/ef0625e4c3fa0716da19795afca80494223bd10e5adf3d88cd5feb103655/osekit-1.5.1.tar.gz", hash = "sha256:e540129187f4e445cdbad92886b69963ea1319078c04a63464bd937d689aeeb9", size = 10739614, upload-time = "2026-11-16T10:44:42.799Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2f/56/a49c25978d1d506642baaa5440f68e1ff783a6959375ac9434cb182b9a3a/osekit-1.6.0.tar.gz", hash = "sha256:4284bf4dc312aae6667141466b73b0117947cfe1664052fe3081d4201b6ab113", size = 10745475, upload-time = "2026-11-27T09:57:54.473Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/c4/d95e442d010313e91723b826eedab2c10ab0e084eed5ef327938445e3f65/osekit-1.5.1-py3-none-any.whl", hash = "sha256:0968423c54e0f5a6b233a99c461c79566d0125f9e51d665c5962a3e89026d702", size = 106252, upload-time = "2026-11-16T10:44:40.554Z" },
+    { url = "https://files.pythonhosted.org/packages/20/ea/4e2d36313501f717b2d6cc663dab6463a8118285d418a7cca5abac04122d/osekit-1.6.0-py3-none-any.whl", hash = "sha256:2097c32dac528331424844a23c3cb3128d76da454015b70fa12ace7725a41ce8", size = 108682, upload-time = "2026-11-27T09:57:53.045Z" },
 ]
 
 [[package]]

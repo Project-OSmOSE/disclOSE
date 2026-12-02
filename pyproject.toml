@@ -9,7 +9,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 
 dependencies = [
-    "osekit>=1.5.1",
+    "osekit>=1.6.0",
     "astral >=3.2",
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
