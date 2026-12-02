@@ -86,6 +86,33 @@ def test_recording_period_with_gaps(
         )
 
 
+def test_recording_effort_includes_zero_effort_deployment_edges(
+    sample_csv_result: Path,
+    tmp_path: Path,
+) -> None:
+    recording_file = tmp_path / "recording.csv"
+    DataFrame([
+        {
+            "start_recording": "2025-01-01 02:00:00",
+            "end_recording": "2025-01-01 06:00:00",
+            "start_deployment": "2025-01-01 00:00:00",
+            "end_deployment": "2025-01-01 08:00:00",
+        },
+    ]).to_csv(recording_file, index=False)
+    config = DetectionConfig(
+        detection_file=sample_csv_result,
+        recording_file=recording_file,
+        timebin_origin=Timedelta("1h"),
+    )
+
+    counts = RecordingEffort.from_config(
+        config=config,
+        bin_size=Timedelta("1h"),
+    ).counts
+
+    assert counts.tolist() == [0, 0, 1, 1, 1, 1, 0, 0, 0]
+
+
 def test_no_recording_file_provided(
     sample_csv_result: DataFrame,
     recording_planning_csv: DataFrame,

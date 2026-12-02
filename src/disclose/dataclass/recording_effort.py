@@ -99,18 +99,24 @@ class RecordingEffort:
         ].max(axis=1)
 
         df["effective_end_recording"] = df[["end_recording", "end_deployment"]].min(
-            axis=1,
+            axis=1
         )
 
-        # Build fine-grained timeline at `timebin_origin` resolution
+        # Build fine-grained timeline across deployment periods at `timebin_origin`
         origin = (
             config.timebin_origin
             if isinstance(config.timebin_origin, Timedelta)
             else max(config.timebin_origin)
         )
         time_index = date_range(
-            start=df["effective_start_recording"].min(),
-            end=df["effective_end_recording"].max(),
+            start=min(
+                df["start_deployment"].min(),
+                df["start_recording"].min(),
+            ),
+            end=max(
+                df["end_deployment"].max(),
+                df["end_recording"].max(),
+            ),
             freq=origin,
         )
 

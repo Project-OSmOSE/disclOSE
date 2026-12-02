@@ -31,6 +31,12 @@ The examples use a small set of result files stored in ``docs/source/_static``. 
 
     Combine acoustic detections with glider navigation data to plot detections against depth and calculate acoustic diversity.
 
+===========
+
+.. topic:: :doc:`POD data<example_pod>`
+
+    Load raw data from a POD, plot and process it.
+
 
 .. toctree ::
     :hidden:
@@ -39,3 +45,4 @@ The examples use a small set of result files stored in ``docs/source/_static``. 
     example_HF
     example_LF
     example_glider
+    example_pod

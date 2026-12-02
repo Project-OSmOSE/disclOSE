@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import pytest
 import pytz
 from matplotlib.axes import Axes
+from matplotlib.ticker import MultipleLocator
 from pandas import DataFrame, Timedelta, Timestamp
 from pandas.tseries import frequencies
 
@@ -114,6 +115,184 @@ def test_config_inference_skips_unavailable_or_ambiguous_values(
     assert data.config.max_frequency is None
     assert data.config.type is None
     assert data.config.timebin_origin == Timedelta("10s")
+
+
+def _dpm_data(annotator: str, tmp_path: Path) -> DetectionData:
+    start_datetime = [
+        Timestamp("2025-01-25 00:00:10"),
+        Timestamp("2025-01-25 00:01:10"),
+    ]
+    df = DataFrame({
+        "dataset": ["dataset", "dataset"],
+        "filename": ["file1", "file2"],
+        "start_datetime": start_datetime,
+        "end_datetime": [ts + Timedelta(seconds=10) for ts in start_datetime],
+        "start_time": [10, 70],
+        "end_time": [20, 80],
+        "label": ["label", "label"],
+        "annotator": [annotator, annotator],
+    })
+    detection_file = tmp_path / "dpm_detections.csv"
+    df.to_csv(detection_file, index=False)
+    config = DetectionConfig(
+        detection_file=detection_file,
+        timebin_new=Timedelta(minutes=1),
+    )
+    return DetectionData(df, config=config)
+
+
+@pytest.mark.parametrize("annotator", ["FPOD", "CPOD"])
+def test_add_dpm_supported_annotators(annotator: str, tmp_path: Path) -> None:
+    data = _dpm_data(annotator, tmp_path)
+
+    data.add_dpm()
+
+    assert data.df["dpm_count"].tolist() == [1, 1]
+
+
+def test_add_dpm_ignores_other_annotators(tmp_path: Path) -> None:
+    data = _dpm_data("ann1", tmp_path)
+
+    data.add_dpm()
+
+    assert data.df["dpm_count"].isna().all()
+
+
+def test_process_feeding_buzz_can_run_twice(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    data.config.timebin_new = Timedelta(minutes=1)
+    filtered_buzz = DataFrame({
+        "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
+        "fbm_count_threshold": [1],
+    })
+
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: DataFrame(),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.process_feeding_buzz_threshold",
+        lambda df, species: filtered_buzz.copy(),
+    )
+
+    data.process_feeding_buzz(Path("unused"), "threshold")
+    first_result = data.df.copy()
+    data.process_feeding_buzz(Path("unused"), "threshold")
+
+    assert data.df.equals(first_result)
+    assert "fbm_count_threshold" in data.df
+    assert "FBR_threshold" in data.df
+
+
+def test_process_feeding_buzz_warns_when_fbr_exceeds_one(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    data.config.timebin_new = Timedelta(minutes=1)
+    buzz_start = Timestamp("2025-01-25 06:20:00", tz="UTC")
+    filtered_buzz = DataFrame({
+        "start_datetime": [buzz_start],
+        "fbm_count_threshold": [2],
+    })
+    expected_rows_over_one = (
+        data.df["start_datetime"].dt.floor("1min").eq(buzz_start).sum()
+    )
+
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: DataFrame(),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.process_feeding_buzz_threshold",
+        lambda df, species: filtered_buzz.copy(),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        data.process_feeding_buzz(Path("unused"), "threshold")
+
+    assert caplog.messages == [
+        f"{expected_rows_over_one} rows have FBR > 1.",
+    ]
+
+
+def test_process_feeding_buzz_gmm(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    data.config.timebin_new = Timedelta(minutes=1)
+    pod_data = DataFrame({"click": [1]})
+    filtered_buzz = DataFrame({
+        "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
+        "fbm_count_gmm": [1],
+        "dpm_count_gmm": [1],
+        "FBR_gmm": 1 / 1,
+    })
+
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: pod_data,
+    )
+
+    def process_gmm(df: DataFrame, comp: int) -> DataFrame:
+        assert df.equals(pod_data)
+        assert comp == 2
+        return filtered_buzz.copy()
+
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.process_feeding_buzz_gmm",
+        process_gmm,
+    )
+
+    result = data.process_feeding_buzz(Path("unused"), "gmm", comp=2)
+
+    assert result.equals(filtered_buzz)
+    expected_bin = data.df["start_datetime"].eq(
+        filtered_buzz["start_datetime"].iloc[0],
+    )
+    assert expected_bin.any()
+    expected_counts = [1] * expected_bin.sum()
+    assert data.df.loc[expected_bin, "fbm_count_gmm"].tolist() == expected_counts
+    assert data.df.loc[expected_bin, "FBR_gmm"].tolist() == expected_counts
+
+
+def test_process_feeding_buzz_rejects_unsupported_method_before_processing(
+    sample_df: DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = DetectionData(sample_df.copy())
+    monkeypatch.setattr(
+        DetectionData,
+        "add_dpm",
+        lambda detection_data: pytest.fail("DPM processing should not run"),
+    )
+    monkeypatch.setattr(
+        "disclose.dataclass.detection_data.load_pod_folder",
+        lambda folder, ext: pytest.fail("POD files should not be loaded"),
+    )
+
+    with pytest.raises(ValueError, match="Method unsupported not supported"):
+        data.process_feeding_buzz(Path("unused"), "unsupported")
 
 
 @pytest.mark.parametrize(
@@ -247,6 +426,172 @@ def test_set_ax_uses_2hour_locator(sample_df: DataFrame) -> None:
     locator = ax.xaxis.get_major_locator()
     assert isinstance(locator, mdates.HourLocator)
     assert locator._get_interval() == 2  # ruff: ignore[magic-value-comparison]
+
+
+def test_set_ax_percentage_uses_full_histogram_bin_size(sample_df: DataFrame) -> None:
+    df = sample_df.copy()
+    df["end_time"] = 3600
+    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label=["lbl1", "lbl2"],
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, percentage=True)
+
+    formatter = ax.yaxis.get_major_formatter()
+    assert formatter(12, None) == "50%"
+    assert formatter(24, None) == "100%"
+    assert ax.get_ylabel() == "Detections (1h) (%)"
+    plt.close(ax.figure)
+
+
+def test_set_ax_percentage_requires_histogram(sample_df: DataFrame) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(
+        ValueError,
+        match="Y-axis options require a histogram already plotted on `ax`.",
+    ):
+        data.plot.set_ax(ax, percentage=True)
+
+    plt.close(ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("y_upper_limit", 10), ("y_ticks_res", 5)],
+)
+def test_set_ax_y_axis_options_require_histogram(
+    sample_df: DataFrame,
+    option: str,
+    value: float,
+) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(
+        ValueError,
+        match="Y-axis options require a histogram already plotted on `ax`.",
+    ):
+        data.plot.set_ax(ax, **{option: value})
+
+    plt.close(ax.figure)
+
+
+def test_set_ax_y_upper_limit(sample_df: DataFrame) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label="lbl1",
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, y_upper_limit=10)
+
+    assert ax.get_ylim()[1] == 10
+    plt.close(ax.figure)
+
+
+def test_set_ax_y_ticks_res(sample_df: DataFrame) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label="lbl1",
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, y_ticks_res=5)
+
+    locator = ax.yaxis.get_major_locator()
+    assert isinstance(locator, MultipleLocator)
+    assert locator.tick_values(0, 20).tolist() == [-5, 0, 5, 10, 15, 20, 25]
+    plt.close(ax.figure)
+
+
+def test_set_ax_percentage_y_ticks_res(sample_df: DataFrame) -> None:
+    df = sample_df.copy()
+    df["end_time"] = 3600
+    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label=["lbl1", "lbl2"],
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, percentage=True, y_ticks_res=25)
+
+    locator = ax.yaxis.get_major_locator()
+    assert isinstance(locator, MultipleLocator)
+    assert locator.tick_values(0, 24).tolist() == [-6, 0, 6, 12, 18, 24, 30]
+    assert ax.yaxis.get_major_formatter()(6, None) == "25%"
+    plt.close(ax.figure)
+
+
+@pytest.mark.parametrize("y_ticks_res", [0, -1])
+def test_set_ax_rejects_invalid_y_ticks_res(
+    sample_df: DataFrame,
+    y_ticks_res: float,
+) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(ValueError, match="y_ticks_res"):
+        data.plot.set_ax(ax, y_ticks_res=y_ticks_res)
+
+    plt.close(ax.figure)
+
+
+def test_set_ax_percentage_y_upper_limit(sample_df: DataFrame) -> None:
+    df = sample_df.copy()
+    df["end_time"] = 3600
+    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+    _, ax = plt.subplots()
+
+    data.plot.histogram(
+        ax=ax,
+        annotator="ann1",
+        label=["lbl1", "lbl2"],
+        bin_size=Timedelta("1D"),
+    )
+    data.plot.set_ax(ax, percentage=True, y_upper_limit=50)
+
+    assert ax.get_ylim()[1] == 12
+    formatter = ax.yaxis.get_major_formatter()
+    assert formatter(12, None) == "50%"
+    plt.close(ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("percentage", "y_upper_limit"),
+    [(False, 0), (False, -1), (True, 0), (True, -1), (True, 101)],
+)
+def test_set_ax_rejects_invalid_y_upper_limit(
+    sample_df: DataFrame,
+    percentage: bool,
+    y_upper_limit: float,
+) -> None:
+    data = DetectionData(sample_df)
+    _, ax = plt.subplots()
+
+    with pytest.raises(ValueError, match="y_upper_limit"):
+        data.plot.set_ax(
+            ax,
+            percentage=percentage,
+            y_upper_limit=y_upper_limit,
+        )
+
+    plt.close(ax.figure)
 
 
 def test_histo(sample_csv_result: DataFrame, recording_planning_csv: DataFrame) -> None:
@@ -812,12 +1157,11 @@ def test_scatter_plot(sample_csv_result: Path, recording_planning_csv: Path) -> 
         annotator="ann1",
         label="lbl1",
         ax=ax,
-        bin_size=Timedelta("12h"),
     )
     assert len(ax.lines) == 0
     assert not isinstance(ax.xaxis.get_major_formatter(), mdates.DateFormatter)
 
-    obj.plot.set_ax(ax, x_ticks_res=Timedelta("12h"))
+    obj.plot.set_ax(ax, x_ticks_res=Timedelta("12h"), date_format="%b %y")
     assert isinstance(ax.xaxis.get_major_formatter(), mdates.DateFormatter)
 
     obj.plot.feature(

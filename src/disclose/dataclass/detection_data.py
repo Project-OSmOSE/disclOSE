@@ -17,17 +17,22 @@ from __future__ import annotations
 import logging
 from copy import copy as _copy
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator
 from pandas import (
+    NA,
     DataFrame,
     MultiIndex,
     Timedelta,
     concat,
+    cut,
     date_range,
     isna,
+    read_csv,
     to_datetime,
 )
 from pandas.tseries import offsets
@@ -36,11 +41,14 @@ from disclose.dataclass.detection_config import DetectionConfig
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import (
     add_season_period,
+    build_time_vector,
     get_count,
     get_labels_and_annotators,
     get_sun_times,
+    get_time_range_and_bin_size,
 )
 from disclose.utils.filtering import (
+    _build_detection_vector,
     get_annotators,
     get_dataset,
     get_labels,
@@ -54,6 +62,11 @@ from disclose.utils.metric import (
     Scores,
     detection_perf,
 )
+from disclose.utils.pod import (
+    load_pod_folder,
+    process_feeding_buzz_gmm,
+    process_feeding_buzz_threshold,
+)
 from disclose.utils.visualisation import (
     add_sunrise_sunset,
     arc,
@@ -63,10 +76,11 @@ from disclose.utils.visualisation import (
     plot_annotator_agreement,
     polar,
     scatter,
+    set_plot_title,
+    set_y_axis_to_percentage,
     shade_no_effort,
     timeline,
     update_legend,
-    set_plot_title,
 )
 
 if TYPE_CHECKING:
@@ -696,6 +710,111 @@ class DetectionData:
             effort=effort,
         )
 
+    def add_dpm(self) -> None:
+        """Add the detection per minute `DPM` column to DataFrame."""
+        df_dpm = read_csv(
+            self.config.detection_file, parse_dates=["start_datetime", "end_datetime"]
+        )
+        self.df["dpm_count"] = NA
+        ts_detect_beg = df_dpm["start_datetime"].to_list()
+        ts_detect_end = df_dpm["end_datetime"].to_list()
+
+        annotators = (
+            [self.annotator] if isinstance(self.annotator, str) else self.annotator
+        )
+
+        for ann in annotators:
+            if ann.lower() in {"fpod", "cpod"}:
+                df_sel = self.df[(self.df["annotator"] == ann)]
+                time_vector = build_time_vector(df_sel, self.config.timebin_new)
+                bins = list(time_vector) + [time_vector[-1] + self.config.timebin_new]
+
+                detect_vec = _build_detection_vector(
+                    time_vector,
+                    ts_detect_beg,
+                    ts_detect_end,
+                )
+
+                counts = (
+                    cut(ts_detect_beg, bins=bins, right=False)
+                    .value_counts()
+                    .sort_index()
+                )
+
+                dpm_values = [
+                    counts.iloc[i] for i, detected in enumerate(detect_vec) if detected
+                ]
+
+                self.df.loc[df_sel.index, "dpm_count"] = dpm_values
+
+    def process_feeding_buzz(
+        self,
+        folder: Path,
+        method: str,
+        comp: int = 3,
+    ) -> DataFrame:
+        """Process POD feeding-buzz detections and calculate the FBR.
+
+        Parameters
+        ----------
+        folder: Path
+            Folder containing POD result files.
+        method: str
+            Processing method: ``"threshold"`` or ``"gmm"``.
+        comp: int
+            Number of GMM components, when ``method`` is ``"gmm"``.
+
+        Returns
+        -------
+        DataFrame
+            Processed feeding-buzz detections.
+
+        """
+        if method not in {"threshold", "gmm"}:
+            msg = f"Method {method} not supported."
+            raise ValueError(msg)
+
+        self.add_dpm()
+        data_buzz = load_pod_folder(folder, "txt")
+
+        if method == "threshold":
+            filtered_buzz = process_feeding_buzz_threshold(
+                df=data_buzz,
+                species=self.label,
+            )
+        elif method == "gmm":
+            filtered_buzz = process_feeding_buzz_gmm(
+                df=data_buzz,
+                comp=comp,
+            )
+
+        reshaped_buzz = filtered_buzz.copy()
+        reshaped_buzz["start_datetime"] = reshaped_buzz["start_datetime"].dt.floor(
+            self.config.timebin_new,
+        )
+        sum_buzz = (
+            reshaped_buzz
+            .groupby("start_datetime")[f"fbm_count_{method}"]
+            .sum()
+            .reset_index()
+            .fillna(0)
+        )
+
+        buzz_counts = sum_buzz.set_index("start_datetime")[f"fbm_count_{method}"]
+        detection_bins = self.df["start_datetime"].dt.floor(self.config.timebin_new)
+        self.df[f"fbm_count_{method}"] = detection_bins.map(buzz_counts)
+        self.df[f"FBR_{method}"] = self.df[f"fbm_count_{method}"] / self.df["dpm_count"]
+
+        filtered_buzz[f"dpm_count_{method}"] = self.df["dpm_count"]
+        filtered_buzz[f"FBR_{method}"] = self.df[f"FBR_{method}"]
+
+        rows_over_one = (self.df[f"FBR_{method}"] > 1).sum()
+        if rows_over_one:
+            msg = f"{rows_over_one} rows have FBR > 1."
+            logger.warning(msg)
+
+        return filtered_buzz
+
 
 class PlotAccessor:
     """Plotting namespace of a ``DetectionData``, available as ``data.plot``.
@@ -758,7 +877,11 @@ class PlotAccessor:
         self,
         ax: Axes,
         x_ticks_res: Timedelta | BaseOffset | None = None,
-        date_format: str | None = "%Y-%m-%d",
+        date_format: str | None = None,
+        *,
+        percentage: bool = False,
+        y_upper_limit: float | None = None,
+        y_ticks_res: float | None = None,
     ) -> Axes:
         """Configure a Matplotlib axis for a time-based plot.
 
@@ -769,14 +892,45 @@ class PlotAccessor:
         x_ticks_res: int | Timedelta | BaseOffset | None
             Optional resolution of the x-axis major ticks. Integers are treated
             as seconds; ``None`` leaves the locator unchanged.
+        y_ticks_res: float | None
+            Optional interval between major y-axis ticks on a histogram. Requires
+            a histogram already plotted on ``ax`` and must be greater than 0; when
+            ``percentage`` is ``True``, the interval is in percentage points.
         date_format: str
             Date format of the x-axis tick labels (e.g. ``"%b"``, ``"%Y-%m-%d %H:%M"``).
+        percentage: bool
+            Whether to format the y-axis as a percentage of the theoretical maximum
+            detections per histogram bin. Requires a histogram already plotted on
+            ``ax``.
+        y_upper_limit: float | None
+            Optional upper limit for the y-axis of a histogram. Requires a histogram
+            already plotted on ``ax`` and must be greater than 0, and at most 100
+            when ``percentage`` is ``True``.
+
 
         Returns
         -------
         The configured Axes.
 
         """
+        if y_upper_limit is not None:
+            if not y_upper_limit > 0:
+                msg = "`y_upper_limit` must be greater than 0."
+                raise ValueError(msg)
+            if percentage and y_upper_limit > 100:
+                msg = "`y_upper_limit` must be at most 100 when `percentage=True`."
+                raise ValueError(msg)
+        if y_ticks_res is not None and not y_ticks_res > 0:
+            msg = "`y_ticks_res` must be greater than 0."
+            raise ValueError(msg)
+
+        max_val = getattr(ax, "_disclose_histogram_max_val", None)
+        if (
+            percentage or y_upper_limit is not None or y_ticks_res is not None
+        ) and max_val is None:
+            msg = "Y-axis options require a histogram already plotted on `ax`."
+            raise ValueError(msg)
+
         start, end = self._data.start_datetime, self._data.end_datetime
 
         ax.set_xlim(start, end)
@@ -786,12 +940,13 @@ class PlotAccessor:
                 _get_locator_from_offset(offset=x_ticks_res),
             )
 
-        ax.xaxis.set_major_formatter(
-            mdates.DateFormatter(
-                fmt=date_format,
-                tz=None if start is None else start.tz,
-            ),
-        )
+        if date_format:
+            ax.xaxis.set_major_formatter(
+                mdates.DateFormatter(
+                    fmt=date_format,
+                    tz=None if start is None else start.tz,
+                ),
+            )
 
         ax.grid(
             linestyle="--",
@@ -799,6 +954,18 @@ class PlotAccessor:
             axis="both",
             zorder=1,
         )
+
+        if percentage:
+            set_y_axis_to_percentage(ax, max_val)
+
+        if y_upper_limit is not None:
+            upper_limit = max_val * y_upper_limit / 100 if percentage else y_upper_limit
+            ax.set_ylim(top=upper_limit)
+
+        if y_ticks_res is not None:
+            tick_interval = max_val * y_ticks_res / 100 if percentage else y_ticks_res
+            ax.yaxis.set_major_locator(MultipleLocator(tick_interval))
+
         return ax
 
     def feature(
@@ -853,6 +1020,20 @@ class PlotAccessor:
                 msg = "Season and effort features are not supported on polar plots."
                 raise ValueError(msg)
 
+        if effort:
+            effort_bin_size = bin_size or get_max_time(data.df)
+            if effort_bin_size is None:
+                msg = "Detection data are required to show recording effort."
+                raise ValueError(msg)
+            observed = RecordingEffort.from_config(
+                config=data.config,
+                bin_size=effort_bin_size,
+            )
+            data._start_datetime = observed.counts.index[0].left
+            data._end_datetime = observed.counts.index[-1].right
+            self.set_ax(ax=ax)
+            shade_no_effort(ax=ax, observed=observed)
+
         if season:
             if lat is None:
                 msg = "Latitude must be provided."
@@ -873,17 +1054,6 @@ class PlotAccessor:
                     msg = "Several timezones not supported."
                     raise ValueError(msg)
                 add_sunrise_sunset(ax, lat, lon, tz)
-
-        if effort:
-            effort_bin_size = bin_size or get_max_time(data.df)
-            if effort_bin_size is None:
-                msg = "Detection data are required to show recording effort."
-                raise ValueError(msg)
-            observed = RecordingEffort.from_config(
-                config=data.config,
-                bin_size=effort_bin_size,
-            )
-            shade_no_effort(ax=ax, observed=observed)
 
         update_legend(ax)
         if not legend:
@@ -939,6 +1109,8 @@ class PlotAccessor:
         labels, annotators = get_labels_and_annotators(data.filter_df(annotator, label))
 
         total_rank = len(labels)
+        percentage_max_val = 0.0
+        ax._disclose_histogram_max_val = None  # ruff: ignore[private-member-access]
 
         for i, (ann, lbl) in enumerate(zip(annotators, labels, strict=True)):
             df_filtered = data.filter_df(ann, lbl)
@@ -947,6 +1119,15 @@ class PlotAccessor:
                 continue
 
             bin_res = get_max_time(df_filtered)
+            _, bin_size_dt = get_time_range_and_bin_size(
+                df_filtered["start_datetime"].tolist(),
+                bin_size,
+            )
+            if bin_res is not None and bin_res > Timedelta(0):
+                percentage_max_val = max(
+                    percentage_max_val,
+                    bin_size_dt / bin_res,
+                )
 
             if color:
                 kwargs["color"] = color[i]
@@ -967,6 +1148,9 @@ class PlotAccessor:
                 total=total_rank,
                 **kwargs,
             )
+
+        if percentage_max_val > 0:
+            ax._disclose_histogram_max_val = percentage_max_val  # ruff: ignore[private-member-access]
 
         set_plot_title(ax, annotators, labels)
         update_legend(ax)
@@ -1047,7 +1231,6 @@ class PlotAccessor:
         label: str | list[str],
         *,
         ax: Axes | None = None,
-        bin_size: Timedelta | BaseOffset | None = None,
         **kwargs: Any,
     ) -> Axes:
         """Scatter-plot detections (hour of day vs. time).
@@ -1058,16 +1241,12 @@ class PlotAccessor:
             Optional Axes to plot on; created automatically when omitted.
         annotator, label: str | list[str]
             Selection, see :meth:`DetectionData.filter_df`.
-        bin_size: Timedelta | BaseOffset | None
-            Accepted for compatibility; it currently does not affect the plot.
         **kwargs
             Additional styling options forwarded to ``ax.scatter``.
 
         """
         ax = self._get_ax(ax)
         data = self._data
-
-        bin_size = bin_size or get_max_time(data.df)
 
         labels, annotators = get_labels_and_annotators(data.filter_df(annotator, label))
 
@@ -1080,11 +1259,6 @@ class PlotAccessor:
             scatter(
                 df=df_filtered,
                 ax=ax,
-                # time_range=date_range(
-                #     start=data.start_datetime,
-                #     end=data.end_datetime,
-                #     freq=bin_size,
-                # ),
                 **kwargs,
             )
 
