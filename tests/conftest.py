@@ -2,6 +2,8 @@ import io
 import os
 from pathlib import Path
 
+from osekit.core.detection import Detection
+
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
@@ -144,6 +146,10 @@ RECORDING_PLANNING_CSV = """start_recording,end_recording,start_deployment,end_d
 2025-01-01 00:00:00+0000,2025-02-01 02:00:00+0000,2025-01-24 00:00:00+0000,2025-01-29 02:00:00+0000
 2025-05-01 01:00:00+0000,2025-07-06 06:00:00+0000,2025-05-01 02:00:00+0000,2025-07-06 04:00:00+0000
 """
+
+@pytest.fixture
+def sample_detections() -> list[Detection]:
+    return Detection.from_csv(io.StringIO(SAMPLE))
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import pytest
 from matplotlib import pyplot as plt
+from osekit.core.detection import Detection
 from pandas import DataFrame, IntervalIndex, Series, Timedelta, Timestamp, date_range
 from pandas.tseries import frequencies
 from pytz import timezone
@@ -12,7 +13,6 @@ from disclose.utils.core import (
     add_recording_period,
     add_season_period,
     get_count,
-    get_labels_and_annotators,
     get_season,
     get_sun_times,
     get_time_range_and_bin_size,
@@ -22,7 +22,7 @@ from disclose.utils.core import (
     set_bar_height,
     timedelta_to_str,
 )
-from disclose.utils.filtering import add_weak_detection, get_max_time
+from disclose.utils.filtering import add_weak_detection, get_max_duration
 
 
 @pytest.mark.parametrize(
@@ -110,11 +110,9 @@ def test_get_sun_times_naive_timestamps(
 
 
 # %% get_count
-
-
-def test_get_count_basic(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(annotator="ann1", label="lbl1")
-    result = get_count(df, bin_size=Timedelta("1min"))
+def test_get_count_basic(sample_detections: list[Detection], sample_df: DataFrame) -> None:
+    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+    result = get_count(detections, bin_size=Timedelta("1min"))
     expected = sample_df[
         (sample_df["annotator"] == "ann1") & (sample_df["label"] == "lbl1")
     ]
@@ -130,9 +128,9 @@ def test_get_count_basic(sample_df: DataFrame) -> None:
     assert sum(result["lbl1-ann1"].tolist()) == len(expected)
 
 
-def test_get_count_multiple_annotators(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(annotator=["ann1", "ann2"], label="lbl1")
-    result = get_count(df, bin_size=Timedelta("1D"))
+def test_get_count_multiple_annotators(sample_detections: list[Detection], sample_df: DataFrame) -> None:
+    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name in ["ann1", "ann2"])]
+    result = get_count(detections, bin_size=Timedelta("1D"))
     expected = sample_df[
         (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
     ]
@@ -142,12 +140,9 @@ def test_get_count_multiple_annotators(sample_df: DataFrame) -> None:
     assert result["lbl1-ann2"].sum() == len(expected[expected["annotator"] == "ann2"])
 
 
-def test_get_count_multiple_labels(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(
-        annotator="ann5",
-        label=["lbl1", "lbl2", "lbl3"],
-    )
-    result = get_count(df, bin_size=Timedelta("1day"))
+def test_get_count_multiple_labels(sample_detections: list[Detection], sample_df: DataFrame) -> None:
+    detections = [d for d in sample_detections if (d.label in ["lbl1", "lbl2", "lbl3"] and d.detector_info.name == "ann5")]
+    result = get_count(detections, bin_size=Timedelta("1day"))
     expected = sample_df[
         (sample_df["annotator"] == "ann5")
         & (sample_df["label"].isin(["lbl1", "lbl2", "lbl3"]))
@@ -159,12 +154,14 @@ def test_get_count_multiple_labels(sample_df: DataFrame) -> None:
     assert result["lbl3-ann5"].sum() == len(expected[expected["label"] == "lbl3"])
 
 
-def test_get_count_multiple_labels_annotators(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(
-        annotator=["ann1", "ann2"],
-        label=["lbl1", "lbl2"],
-    )
-    result = get_count(df, bin_size=Timedelta("1day"))
+def test_get_count_multiple_labels_annotators(sample_detections: list[Detection], sample_df: DataFrame) -> None:
+    pairs = {("ann1", "lbl1"), ("ann2", "lbl2")}
+    detections = [
+        d for d in sample_detections
+        if (d.detector_info.name, d.label) in pairs
+    ]
+
+    result = get_count(detections, bin_size=Timedelta("1day"))
     assert set(result.columns) == {"lbl1-ann1", "lbl2-ann2"}
     assert result["lbl1-ann1"].sum() == len(
         sample_df[(sample_df["label"] == "lbl1") & (sample_df["annotator"] == "ann1")],
@@ -175,8 +172,8 @@ def test_get_count_multiple_labels_annotators(sample_df: DataFrame) -> None:
 
 
 def test_get_count_empty_df() -> None:
-    with pytest.raises(ValueError, match="`df` contains no data"):
-        get_count(DataFrame(), Timedelta("1h"))
+    with pytest.raises(ValueError, match="`Detection` list contains no data"):
+        get_count([], Timedelta("1h"))
 
 
 def _make_effort(
@@ -201,11 +198,11 @@ def _make_effort(
     return RecordingEffort(counts=counts, timebin_origin=origin)
 
 
-def test_get_count_with_effort_restricts_to_active_bins(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(annotator="ann1", label="lbl1")
-    bin = get_max_time(df)
-    start = df["start_datetime"].min()
-    stop = df["start_datetime"].min() + Timedelta("1min")
+def test_get_count_with_effort_restricts_to_active_bins(sample_detections: list[Detection]) -> None:
+    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+    bin = get_max_duration(detections)
+    start = min(d.begin for d in detections)
+    stop = start + Timedelta("1min")
 
     effort = _make_effort(
         active_windows=[(start, stop)],
@@ -214,18 +211,18 @@ def test_get_count_with_effort_restricts_to_active_bins(sample_df: DataFrame) ->
         origin=bin,
     )
 
-    result = get_count(df, bin_size=bin, effort=effort)
+    result = get_count(detections, bin_size=bin, effort=effort)
 
     assert result.index.min() == start
     assert result.index.max() < stop
 
 
-def test_get_count_with_effort_all_zero_raises(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(annotator="ann1", label="lbl1")
+def test_get_count_with_effort_all_zero_raises(sample_detections: list[Detection]) -> None:
+    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
 
-    start = df["start_datetime"].min()
-    stop = df["start_datetime"].min() + Timedelta("1min")
-    bin = get_max_time(df)
+    start = min(d.begin for d in detections)
+    stop = start + Timedelta("1min")
+    bin = get_max_duration(detections)
 
     effort = _make_effort(
         active_windows=[],
@@ -235,15 +232,15 @@ def test_get_count_with_effort_all_zero_raises(sample_df: DataFrame) -> None:
     )
 
     with pytest.raises(ValueError, match="`effort` contains no recording activity"):
-        get_count(df, bin_size=Timedelta("1h"), effort=effort)
+        get_count(detections, bin_size=Timedelta("1h"), effort=effort)
 
 
-def test_get_count_with_effort_matches_full_coverage(sample_df: DataFrame) -> None:
-    df = DetectionData(sample_df).filter_df(annotator="ann1", label="lbl1")
+def test_get_count_with_effort_matches_full_coverage(sample_detections: list[Detection], sample_df: DataFrame) -> None:
+    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
 
-    bin = get_max_time(df)
-    start = df["start_datetime"].min()
-    stop = df["start_datetime"].max() + bin
+    bin = get_max_duration(detections)
+    start = min(d.begin for d in detections)
+    stop = max(d.begin for d in detections) + bin
 
     effort = _make_effort(
         active_windows=[(start, stop)],
@@ -252,44 +249,14 @@ def test_get_count_with_effort_matches_full_coverage(sample_df: DataFrame) -> No
         origin=bin,
     )
 
-    result_with_effort = get_count(df, bin_size=bin, effort=effort)
-    result_without_effort = get_count(df, bin_size=bin)
+    result_with_effort = get_count(detections, bin_size=bin, effort=effort)
+    result_without_effort = get_count(detections, bin_size=bin)
 
     assert list(result_with_effort.index) == list(result_without_effort.index)
     assert (
         result_with_effort["lbl1-ann1"].sum()
         == result_without_effort["lbl1-ann1"].sum()
     )
-
-
-# %% get_labels_and_annotators
-
-
-def test_get_labels_and_annotators_valid_entry(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df).filter_df(annotator="ann1", label="lbl1")
-    labels, annotators = get_labels_and_annotators(data)
-    assert labels == ["lbl1"]
-    assert annotators == ["ann1"]
-
-
-def test_single_label_multiple_annotators(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df).filter_df(annotator=["ann1", "ann2"], label="lbl1")
-    labels, annotators = get_labels_and_annotators(data)
-    assert sorted(labels) == ["lbl1"] * 2
-    assert sorted(annotators) == ["ann1", "ann2"]
-
-
-def test_single_annotator_multiple_labels(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df).filter_df(annotator="ann1", label=["lbl1", "lbl2"])
-    labels, annotators = get_labels_and_annotators(data)
-    assert sorted(labels) == ["lbl1", "lbl2"]
-    assert sorted(annotators) == ["ann1"] * 2
-
-
-def test_get_labels_and_annotators_empty_dataframe() -> None:
-    with pytest.raises(ValueError, match="`df` contains no data"):
-        get_labels_and_annotators(DataFrame())
-
 
 # %% localize_timestamps
 

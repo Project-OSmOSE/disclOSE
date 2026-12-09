@@ -2,6 +2,7 @@ import logging
 import re
 from contextlib import nullcontext
 from copy import copy
+from dataclasses import fields
 from pathlib import Path
 from typing import ContextManager
 
@@ -11,6 +12,7 @@ import pytest
 import pytz
 from matplotlib.axes import Axes
 from matplotlib.ticker import MultipleLocator
+from osekit.core.detection import Detection
 from pandas import DataFrame, Timedelta, Timestamp
 from pandas.tseries import frequencies
 
@@ -25,7 +27,7 @@ from disclose.utils.filtering import get_timezone
 
 def test_empty_DataAplose() -> None:
     data = DetectionData()
-    assert data.df.empty
+    assert data.detections == list()
     assert data.annotator is None
     assert data.label is None
     assert data.dataset is None
@@ -35,8 +37,8 @@ def test_empty_DataAplose() -> None:
     assert data.lon is None
 
 
-def test_data_aplose_str(sample_df: DataFrame) -> None:
-    obj = DetectionData(sample_df)
+def test_data_aplose_str(sample_detections: list[Detection]) -> None:
+    obj = DetectionData(sample_detections)
 
     expected = (
         f"start_datetime: {obj.start_datetime}\n"
@@ -49,72 +51,36 @@ def test_data_aplose_str(sample_df: DataFrame) -> None:
     assert repr(obj) == str(obj)
 
 
-def test_data_aplose_init(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    assert isinstance(data.df, DataFrame)
+def test_data_aplose_init(sample_detections: list[Detection]) -> None:
+    data = DetectionData(sample_detections)
+    assert isinstance(data.detections, list) and all(isinstance(d, Detection) for d in data.detections)
     assert sorted(data.annotator) == ["ann1", "ann2", "ann3", "ann4", "ann5", "ann6"]
     assert sorted(data.label) == ["lbl1", "lbl2", "lbl3"]
     assert data.dataset == "sample_dataset"
-    assert data.start_datetime == sample_df["start_datetime"].min()
-    assert data.end_datetime == sample_df["end_datetime"].max()
+    assert data.start_datetime == min(d.begin for d in sample_detections)
+    assert data.end_datetime == max(d.end for d in sample_detections)
 
 
-def test_config_is_inferred_from_dataframe(sample_df: DataFrame) -> None:
-    source_df = sample_df[sample_df["type"] == "WEAK"]
-    df = source_df.copy()
-    for column in ("start_datetime", "end_datetime"):
-        df[column] = df[column].dt.strftime("%Y-%m-%d %H:%M:%S.%f%z")
-    config = DetectionConfig.from_dict({"timebin_new": Timedelta("1min")})
-    data = DetectionData(df, config=config)
+def test_config_inference_preserves_explicit_values(sample_detections: list[Detection]) -> None:
+    explicit = {
+        "annotator": "selected_annotator",
+        "label": "selected_label",
+        "min_frequency": 100,
+        "max_frequency": 20_000,
+        "type": "BOX",
+        "timebin_origin": Timedelta("2s"),
+    }
 
-    assert data.config.annotator == data.annotator
-    assert data.config.label == data.label
-    assert data.config.min_frequency == df["min_frequency"].min()
-    assert data.config.max_frequency == df["max_frequency"].max()
-    assert data.config.start_datetime == source_df["start_datetime"].min()
-    assert data.config.end_datetime == source_df["end_datetime"].max()
-    assert data.start_datetime == source_df["start_datetime"].min()
-    assert data.end_datetime == source_df["end_datetime"].max()
-    assert data.config.timebin_origin == Timedelta("10s")
-    assert data.config.type == "WEAK"
-    assert data.config.timebin_new == Timedelta("1min")
+    config = DetectionConfig(**explicit)
+    default_config = DetectionConfig()
 
+    data = DetectionData(sample_detections, config=config)
 
-def test_config_inference_preserves_explicit_values(sample_df: DataFrame) -> None:
-    explicit_min_frequency = 100
-    explicit_max_frequency = 20_000
-    config = DetectionConfig(
-        annotator="selected_annotator",
-        label="selected_label",
-        min_frequency=explicit_min_frequency,
-        max_frequency=explicit_max_frequency,
-        type="BOX",
-        timebin_origin=Timedelta("2s"),
-    )
-
-    data = DetectionData(sample_df, config=config)
-
-    assert data.config.annotator == "selected_annotator"
-    assert data.config.label == "selected_label"
-    assert data.config.min_frequency == explicit_min_frequency
-    assert data.config.max_frequency == explicit_max_frequency
-    assert data.config.type == "BOX"
-    assert data.config.timebin_origin == Timedelta("2s")
-    assert data.config.start_datetime == sample_df["start_datetime"].min()
-    assert data.config.end_datetime == sample_df["end_datetime"].max()
-
-
-def test_config_inference_skips_unavailable_or_ambiguous_values(
-    sample_df: DataFrame,
-) -> None:
-    df = sample_df.drop(columns=["min_frequency", "max_frequency"])
-
-    data = DetectionData(df)
-
-    assert data.config.min_frequency is None
-    assert data.config.max_frequency is None
-    assert data.config.type is None
-    assert data.config.timebin_origin == Timedelta("10s")
+    for f in fields(DetectionConfig):  # dataclasses.fields
+        if f.name in explicit:
+            assert getattr(data.config, f.name) == explicit[f.name], f.name
+        else:
+            assert getattr(data.config, f.name) == getattr(default_config, f.name), f.name
 
 
 def _dpm_data(annotator: str, tmp_path: Path) -> DetectionData:
@@ -721,8 +687,8 @@ def test_plot_agreement_missing_bin_size(monkeypatch, sample_df: DataFrame) -> N
         )
 
 
-def test_plot_agreement(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_plot_agreement(sample_detections: list[Detection]) -> None:
+    data = DetectionData(sample_detections)
     _, ax = plt.subplots()
     data.plot.agreement(
         ax=ax,

@@ -13,21 +13,21 @@ from disclose.utils.filtering import (
     check_timestamp,
     ensure_no_invalid,
     filter_by_annotator,
-    filter_by_confidence,
+    filter_by_score,
     filter_by_freq,
     filter_by_label,
     filter_by_time,
-    filter_strong_detection,
+    filter_by_type,
     find_delimiter,
     get_annotators,
     get_canonical_tz,
     get_dataset,
     get_labels,
     get_max_freq,
-    get_max_time,
+    get_max_duration,
     get_timezone,
     intersection_or_union,
-    read_dataframe,
+    update_legacy_dataframe,
     reshape_timebin,
 )
 
@@ -246,17 +246,17 @@ def test_filter_by_freq_out_of_range(sample_df: DataFrame, f_min, f_max, expecte
 
 # filter_by_confidence
 def test_filter_by_confidence_valid(sample_df: DataFrame) -> None:
-    df = filter_by_confidence(sample_df, 0.5)
+    df = filter_by_score(sample_df, 0.5)
     assert (df["confidence"] >= 0.5).all()
 
 
 def test_filter_by_confidence_no_results(sample_df: DataFrame) -> None:
-    df = filter_by_confidence(sample_df, 1)
+    df = filter_by_score(sample_df, 1)
     assert df.empty
 
 
 def test_filter_by_confidence_empty(sample_df: DataFrame) -> None:
-    df = filter_by_confidence(sample_df, None)
+    df = filter_by_score(sample_df, None)
     assert df.equals(sample_df)
 
 
@@ -277,33 +277,33 @@ def test_filter_by_confidence_empty(sample_df: DataFrame) -> None:
 )
 def test_filter_by_confidence_wrong_value(sample_df: DataFrame, conf, expected_msg):
     with pytest.raises(ValueError, match=expected_msg):
-        filter_by_confidence(sample_df, conf)
+        filter_by_score(sample_df, conf)
 
 
 def test_filter_by_confidence_missing_column(sample_df: DataFrame) -> None:
     df = sample_df.drop(columns=["confidence"])
-    assert df.equals(filter_by_confidence(df, 0.5))
+    assert df.equals(filter_by_score(df, 0.5))
 
 
 # filter_weak_strong_detection
 def test_filter_weak_only_is_box_colum(sample_df: DataFrame) -> None:
-    df = filter_strong_detection(sample_df)
+    df = filter_by_type(sample_df)
     assert set(df["type"]) == {"WEAK"}
 
 
 def test_filter_weak_only_type_column(sample_df: DataFrame) -> None:
-    df = filter_strong_detection(sample_df)
+    df = filter_by_type(sample_df)
     assert set(df["type"]) == {"WEAK"}
 
 
 def test_filter_weak_only_invalid() -> None:
     invalid_df = DataFrame({"A": [1, 2, 3], "B": [4, 5, 6]})
     with pytest.raises(ValueError, match="Could not determine label type"):
-        filter_strong_detection(invalid_df)
+        filter_by_type(invalid_df)
 
 
 def test_filter_weak_empty(sample_df: DataFrame) -> None:
-    assert filter_strong_detection(sample_df[sample_df["type"] == "BOX"]).empty
+    assert filter_by_type(sample_df[sample_df["type"] == "BOX"]).empty
 
 
 def test_get_annotators(sample_df: DataFrame) -> None:
@@ -323,7 +323,7 @@ def test_get_max_freq(sample_df: DataFrame) -> None:
 
 
 def test_get_max_time(sample_df: DataFrame) -> None:
-    assert get_max_time(sample_df) == Timedelta(sample_df["end_time"].max(), "s")
+    assert get_max_duration(sample_df) == Timedelta(sample_df["end_time"].max(), "s")
 
 
 def test_get_dataset(sample_df: DataFrame) -> None:
@@ -429,7 +429,7 @@ def test_read_dataframe_comma_delimiter(tmp_path: Path) -> None:
         "2025-01-01 13:00:00,2025-01-01 13:05:00,dolphin\n",
     )
 
-    df = read_dataframe(csv_file)
+    df = update_legacy_dataframe(csv_file)
 
     assert list(df.columns) == ["start_datetime", "end_datetime", "label"]
     assert len(df) == 2
@@ -445,7 +445,7 @@ def test_read_dataframe_drop_duplicates_and_na(tmp_path: Path) -> None:
         "2025-01-01 13:00:00,2025-01-01 13:05:00,\n",  # NaN label
     )
 
-    df = read_dataframe(csv_file)
+    df = update_legacy_dataframe(csv_file)
     assert len(df) == 1
 
 
@@ -457,7 +457,7 @@ def test_read_dataframe_sorted_by_datetime(tmp_path: Path) -> None:
         "2025-01-01 12:00:00,2025-01-01 12:05:00,whale\n",
     )
 
-    df = read_dataframe(csv_file)
+    df = update_legacy_dataframe(csv_file)
     assert list(df["label"]) == ["whale", "dolphin"]
 
 
@@ -469,7 +469,7 @@ def test_read_dataframe_nrows(tmp_path: Path) -> None:
         "2025-01-01 13:00:00,2025-01-01 13:05:00,dolphin\n",
     )
 
-    df = read_dataframe(csv_file, rows=1)
+    df = update_legacy_dataframe(csv_file, rows=1)
     assert len(df) == 1
     assert df.iloc[0]["label"] in {"whale", "dolphin"}
 
@@ -496,7 +496,7 @@ def test_legacy_is_box_is_converted(tmp_path: Path, sample_df: DataFrame):
     )
     sample_df["is_box"] = sample_df["is_box"].map({"WEAK": 0, "BOX": 1})
     sample_df.to_csv(tmp_path / "sample_df.csv", index=False)
-    df = read_dataframe(tmp_path / "sample_df.csv")
+    df = update_legacy_dataframe(tmp_path / "sample_df.csv")
     assert "type" in df.columns
     assert set(df["type"]) == {"WEAK", "BOX"}
 
@@ -791,14 +791,14 @@ def test_intersection_or_union_single_annotator_raises(sample_df: DataFrame) -> 
 def test_parse_unique_timestamps_matches_rowwise_parsing() -> None:
     from osekit.utils.timestamp import strptime_from_text
 
-    from disclose.utils.filtering import parse_unique_timestamps
+    from disclose.utils.filtering import parse_timestamp
 
     names = Series(
         ["2025_01_25_06_20_00", "2025_01_25_06_30_00", "2025_01_25_06_20_00"],
         index=[5, 6, 7],
     )
 
-    result = parse_unique_timestamps(names, "%Y_%m_%d_%H_%M_%S")
+    result = parse_timestamp(names, "%Y_%m_%d_%H_%M_%S")
 
     expected = [strptime_from_text(n, "%Y_%m_%d_%H_%M_%S") for n in names]
     assert result.tolist() == expected

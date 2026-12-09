@@ -3,9 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from osekit.core.detection import Detection
 from pandas import Timedelta, Timestamp
 
-from disclose.utils.filtering import get_max_time, read_dataframe
+from disclose.utils.filtering import get_max_duration, update_legacy_dataframe
 
 
 @dataclass(slots=True)
@@ -61,8 +62,15 @@ class DetectionConfig:
     def __post_init__(self) -> None:
         """Compute derived configuration fields after initialization."""
         if self.detection_file is not None and self.timebin_origin is None:
-            df = read_dataframe(self.detection_file)
-            object.__setattr__(self, "timebin_origin", get_max_time(df))
+            try:
+                detection = Detection.from_csv(self.detection_file)
+            except KeyError:
+                df = update_legacy_dataframe(self.detection_file)
+                df.to_csv(self.detection_file, index=False)
+                detection = Detection.from_csv(self.detection_file)
+
+            object.__setattr__(self, "timebin_origin", get_max_duration(detection))
+
 
     @classmethod
     def empty(cls) -> DetectionConfig:
