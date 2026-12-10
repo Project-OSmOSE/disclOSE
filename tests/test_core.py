@@ -416,19 +416,17 @@ def test_timedelta_to_str(td, expected) -> None:
     assert timedelta_to_str(td) == expected
 
 
-# %% add_weak_detection / json2df
+# %% add_weak_detection
 
-
-def test_add_wd(sample_df: DataFrame) -> None:
-    df_only_wd = sample_df[sample_df["type"] == "BOX"]
+def test_add_wd(sample_detections: list[Detection]) -> None:
+    det_only_sd = [d for d in sample_detections if d.type == "BOX"]
     add_weak_detection(
-        df=df_only_wd.copy(),
+        detections=det_only_sd.copy(),
         datetime_format="%Y_%m_%d_%H_%M_%S",
     )
 
 
 # %% add_season_period
-
 
 def test_add_season_valid() -> None:
     _, ax = plt.subplots()

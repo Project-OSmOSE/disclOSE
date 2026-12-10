@@ -671,7 +671,7 @@ def load_detections(config: DetectionConfig) -> list[Detection]:
 
 
 def add_weak_detection(
-    df: DataFrame,
+    detections: list[Detection],
     datetime_format: str = TIMESTAMP_FORMAT_AUDIO_FILE,
     max_time: Timedelta | None = None,
     max_freq: float | None = None,
@@ -683,8 +683,8 @@ def add_weak_detection(
 
     Parameters
     ----------
-    df: DataFrame
-        An APLOSE formatted DataFrame.
+    detections: list[Detection]
+        ``Detection`` list.
     datetime_format: str
         A string corresponding to the datetime format in the `filename` column
     max_time: Timedelta
@@ -698,34 +698,26 @@ def add_weak_detection(
         The original rows plus the generated weak detections.
 
     """
-    df = df.copy()
-    annotators = get_annotators(df)
+    det = detections.copy()
+    annotators = get_annotators(det)
     annotators = [annotators] if isinstance(annotators, str) else annotators
-    labels = get_labels(df)
+    labels = get_labels(det)
     labels = [labels] if isinstance(labels, str) else labels
-    dataset_id = get_dataset(df)
-    tz = get_timezone(df)
+    dataset_id = get_dataset(det)
+    tz = get_timezone(det)
 
     if not max_freq:
-        max_freq = get_max_freq(df)
+        max_freq = get_max_freq(det)
     if not max_time:
-        max_time = get_max_duration(df)
-
-    df["start_datetime"] = [
-        strftime_osmose_format(start) for start in df["start_datetime"]
-    ]
-    df["end_datetime"] = [strftime_osmose_format(stop) for stop in df["end_datetime"]]
+        max_time = get_max_duration(det)
 
     for ant in annotators:
         for lbl in labels:
-            filenames = (
-                df[(df["annotator"] == ant) & (df["label"] == lbl)]["filename"]
-                .drop_duplicates()
-                .tolist()
-            )
+            filtered_det = [d for d in det if (d.label == lbl and d.detector_info.name == ant)]
+            filenames = set(d.metadata.filename for d in filtered_det)
             for f in filenames:
-                test = df[(df["filename"] == f) & (df["label"] == lbl)]["type"]
-                if test.any():
+                test = [d.type for d in filtered_det if (d.metadata.filename == f and d.label == lbl)]
+                if len(test) > 0:
                     start_datetime = strptime_from_text(
                         text=f,
                         datetime_template=datetime_format,
@@ -735,25 +727,20 @@ def add_weak_detection(
                         start_datetime = tz.localize(start_datetime)
 
                     end_datetime = start_datetime + max_time
-                    new_row = dict.fromkeys(df.columns, np.nan)
-                    new_row.update({
-                        "dataset": dataset_id,
-                        "filename": f,
-                        "start_time": 0,
-                        "end_time": max_time.total_seconds(),
-                        "min_frequency": 0,
-                        "max_frequency": max_freq,
-                        "label": lbl,
-                        "annotator": ant,
-                        "start_datetime": strftime_osmose_format(start_datetime),
-                        "end_datetime": strftime_osmose_format(end_datetime),
-                        "type": "WEAK",
-                        "confidence": None,
-                    })
-                    new_row_df = DataFrame([new_row])
-                    df = concat([df, new_row_df], ignore_index=True)
 
-    return df.sort_values(by=["start_datetime", "annotator"]).reset_index(drop=True)
+                    det.append(
+                        Detection(
+                            begin=start_datetime,
+                            end=end_datetime,
+                            frequency_bounds=FrequencyBounds(0, max_freq),
+                            metadata=DetectionMetaData(project=dataset_id, filename=f),
+                            label=lbl,
+                            detector_info=DetectorInfo(name=ant),
+                            detection_type="WEAK",
+                        )
+                    )
+
+    return sorted(det, key=lambda d: (d.begin, d.label, d.detector_info.name))
 
 
 def intersection_or_union(
