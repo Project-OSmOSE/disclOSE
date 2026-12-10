@@ -63,10 +63,16 @@ def find_delimiter(file: Path) -> str:
 
 def filter_by_type(
     detections: list[Detection],
-    type: str = "WEAK",
+    type: str | None = None,
 ) -> list[Detection]:
     """Return detections filtered based on specified type."""
-    return [d for d in detections if d.type == type]
+    if not type:
+        return detections
+    elif type in {"WEAK", "BOX"}:
+        return [d for d in detections if d.type == type]
+    else:
+        msg = f"Unsupported type '{type}'"
+        raise ValueError(msg)
 
 
 def filter_by_time(
@@ -133,7 +139,7 @@ def filter_by_label(
 
     if isinstance(label, str):
         ensure_in_list(label, list_labels, "label")
-        return [d for d in detections if d.detector_info.name == label]
+        return [d for d in detections if d.label == label]
 
     invalid = [lbl for lbl in label if lbl not in list_labels]
     ensure_no_invalid(invalid, "labels")
@@ -414,7 +420,7 @@ def _create_result_detections(
         detections.append(
             Detection(
                 begin=beg,
-                end = beg + timebin_new,
+                end=beg + timebin_new,
                 frequency_bounds=FrequencyBounds(0, max_freq),
                 metadata=DetectionMetaData(project=dataset, filename=f),
                 label=label,

@@ -443,14 +443,21 @@ def timeline(
 
     labels = get_labels(detections)
     labels = [labels] if isinstance(labels, str) else labels
+    annotators = get_annotators(detections)
+    annotators = [annotators] if isinstance(annotators, str) else annotators
 
     color = color or [c for _, c in zip(range(len(labels)), cycle(default_colors))]
 
-    for i, label in enumerate(labels):
-        time_det = [d.begin for d in detections if d.label == label]
-        l_data = len(time_det)
-        x = np.ones((l_data, 1), int) * i
-        ax.scatter(time_det, x, color=color[i])
+    for annotator in annotators:
+        for i, label in enumerate(labels):
+            time_det = [d.begin for d in detections if (d.label == label and d.detector_info.name == annotator)]
+
+            if not time_det:
+                continue
+
+            l_data = len(time_det)
+            x = np.ones((l_data, 1), int) * i
+            ax.scatter(time_det, x, color=color[i])
 
     ax.grid(color="k", linestyle="-", linewidth=0.2)
     ax.set_yticks(np.arange(0, len(labels), 1))

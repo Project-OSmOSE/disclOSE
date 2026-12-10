@@ -164,11 +164,10 @@ def sample_df() -> DataFrame:
 
 
 @pytest.fixture
-def sample_data_aplose(sample_csv_result: Path) -> DetectionData | list[DetectionData]:
+def sample_detection_data(sample_csv_result: Path) -> DetectionData | list[DetectionData]:
     config = {
         "detection_file": sample_csv_result,
         "filename_format": "%Y_%m_%d_%H_%M_%S",
-        "timebin_new": Timedelta(seconds=60),
     }
     return DetectionData.from_dict(config=config)
 

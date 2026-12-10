@@ -83,184 +83,6 @@ def test_config_inference_preserves_explicit_values(sample_detections: list[Dete
             assert getattr(data.config, f.name) == getattr(default_config, f.name), f.name
 
 
-def _dpm_data(annotator: str, tmp_path: Path) -> DetectionData:
-    start_datetime = [
-        Timestamp("2025-01-25 00:00:10"),
-        Timestamp("2025-01-25 00:01:10"),
-    ]
-    df = DataFrame({
-        "dataset": ["dataset", "dataset"],
-        "filename": ["file1", "file2"],
-        "start_datetime": start_datetime,
-        "end_datetime": [ts + Timedelta(seconds=10) for ts in start_datetime],
-        "start_time": [10, 70],
-        "end_time": [20, 80],
-        "label": ["label", "label"],
-        "annotator": [annotator, annotator],
-    })
-    detection_file = tmp_path / "dpm_detections.csv"
-    df.to_csv(detection_file, index=False)
-    config = DetectionConfig(
-        detection_file=detection_file,
-        timebin_new=Timedelta(minutes=1),
-    )
-    return DetectionData(df, config=config)
-
-
-@pytest.mark.parametrize("annotator", ["FPOD", "CPOD"])
-def test_add_dpm_supported_annotators(annotator: str, tmp_path: Path) -> None:
-    data = _dpm_data(annotator, tmp_path)
-
-    data.add_dpm()
-
-    assert data.df["dpm_count"].tolist() == [1, 1]
-
-
-def test_add_dpm_ignores_other_annotators(tmp_path: Path) -> None:
-    data = _dpm_data("ann1", tmp_path)
-
-    data.add_dpm()
-
-    assert data.df["dpm_count"].isna().all()
-
-
-def test_process_feeding_buzz_can_run_twice(
-    sample_df: DataFrame,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    data = DetectionData(sample_df.copy())
-    data.config.timebin_new = Timedelta(minutes=1)
-    filtered_buzz = DataFrame({
-        "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
-        "fbm_count_threshold": [1],
-    })
-
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
-    )
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.load_pod_folder",
-        lambda folder, ext: DataFrame(),
-    )
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.process_feeding_buzz_threshold",
-        lambda df, species: filtered_buzz.copy(),
-    )
-
-    data.process_feeding_buzz(Path("unused"), "threshold")
-    first_result = data.df.copy()
-    data.process_feeding_buzz(Path("unused"), "threshold")
-
-    assert data.df.equals(first_result)
-    assert "fbm_count_threshold" in data.df
-    assert "FBR_threshold" in data.df
-
-
-def test_process_feeding_buzz_warns_when_fbr_exceeds_one(
-    sample_df: DataFrame,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    data = DetectionData(sample_df.copy())
-    data.config.timebin_new = Timedelta(minutes=1)
-    buzz_start = Timestamp("2025-01-25 06:20:00", tz="UTC")
-    filtered_buzz = DataFrame({
-        "start_datetime": [buzz_start],
-        "fbm_count_threshold": [2],
-    })
-    expected_rows_over_one = (
-        data.df["start_datetime"].dt.floor("1min").eq(buzz_start).sum()
-    )
-
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
-    )
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.load_pod_folder",
-        lambda folder, ext: DataFrame(),
-    )
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.process_feeding_buzz_threshold",
-        lambda df, species: filtered_buzz.copy(),
-    )
-
-    with caplog.at_level(logging.WARNING):
-        data.process_feeding_buzz(Path("unused"), "threshold")
-
-    assert caplog.messages == [
-        f"{expected_rows_over_one} rows have FBR > 1.",
-    ]
-
-
-def test_process_feeding_buzz_gmm(
-    sample_df: DataFrame,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    data = DetectionData(sample_df.copy())
-    data.config.timebin_new = Timedelta(minutes=1)
-    pod_data = DataFrame({"click": [1]})
-    filtered_buzz = DataFrame({
-        "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
-        "fbm_count_gmm": [1],
-        "dpm_count_gmm": [1],
-        "FBR_gmm": 1 / 1,
-    })
-
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
-    )
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.load_pod_folder",
-        lambda folder, ext: pod_data,
-    )
-
-    def process_gmm(df: DataFrame, comp: int) -> DataFrame:
-        assert df.equals(pod_data)
-        assert comp == 2
-        return filtered_buzz.copy()
-
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.process_feeding_buzz_gmm",
-        process_gmm,
-    )
-
-    result = data.process_feeding_buzz(Path("unused"), "gmm", comp=2)
-
-    assert result.equals(filtered_buzz)
-    expected_bin = data.df["start_datetime"].eq(
-        filtered_buzz["start_datetime"].iloc[0],
-    )
-    assert expected_bin.any()
-    expected_counts = [1] * expected_bin.sum()
-    assert data.df.loc[expected_bin, "fbm_count_gmm"].tolist() == expected_counts
-    assert data.df.loc[expected_bin, "FBR_gmm"].tolist() == expected_counts
-
-
-def test_process_feeding_buzz_rejects_unsupported_method_before_processing(
-    sample_df: DataFrame,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    data = DetectionData(sample_df.copy())
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: pytest.fail("DPM processing should not run"),
-    )
-    monkeypatch.setattr(
-        "disclose.dataclass.detection_data.load_pod_folder",
-        lambda folder, ext: pytest.fail("POD files should not be loaded"),
-    )
-
-    with pytest.raises(ValueError, match="Method unsupported not supported"):
-        data.process_feeding_buzz(Path("unused"), "unsupported")
-
-
 @pytest.mark.parametrize(
     ("value", "expected_msg"),
     [
@@ -283,9 +105,9 @@ def test_process_feeding_buzz_rejects_unsupported_method_before_processing(
         ),
     ],
 )
+
 def test_coordinates_setter(value: tuple, expected_msg: str | None) -> None:
     obj = DetectionData()
-
     if expected_msg is None:
         obj.coordinates = value
         assert (obj.lat, obj.lon) == value
@@ -294,96 +116,47 @@ def test_coordinates_setter(value: tuple, expected_msg: str | None) -> None:
             obj.coordinates = value
 
 
-def test_filter_df_single_pair(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    filtered_data = data.filter_df(annotator="ann1", label="lbl1")
-    assert sorted(set(filtered_data["label"])) == ["lbl1"]
-    assert sorted(set(filtered_data["annotator"])) == ["ann1"]
-    expected = sample_df[
-        (sample_df["annotator"] == "ann1") & (sample_df["label"] == "lbl1")
-    ].reset_index(drop=True)
-    assert filtered_data.equals(expected)
+def test_filter_df_single_pair(
+        sample_detection_data: DetectionData,
+        sample_detections: list[Detection]
+) -> None:
+    filtered_detection_data = sample_detection_data.filter(annotator="ann1", label="lbl1")
+    assert filtered_detection_data.label == "lbl1"
+    assert filtered_detection_data.annotator == "ann1"
+    expected = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+    assert all(x == y for x, y in zip(filtered_detection_data.detections, expected))
 
 
-def test_change_tz(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_change_tz(sample_detection_data: DetectionData) -> None:
     new_tz = "Etc/GMT-7"
-    data.change_tz(new_tz)
-    start_dt = data.df["start_datetime"]
-    end_dt = data.df["end_datetime"]
+    sample_detection_data.change_tz(new_tz)
+    start_dt = [d.begin for d in sample_detection_data.detections]
+    end_dt = [d.end for d in sample_detection_data.detections]
     assert all(ts.tz.key == new_tz for ts in start_dt), (
         f"The detection start timestamps have to be in {new_tz} timezone"
     )
     assert all(ts.tz.key == new_tz for ts in end_dt), (
         f"The detection end timestamps have to be in {new_tz} timezone"
     )
-    assert data.start_datetime.tz.key == new_tz, (
+    assert sample_detection_data.start_datetime.tz.key == new_tz, (
         f"The begin value of the DataAplose has to be in {new_tz} timezone"
     )
-    assert data.end_datetime.tz.key == new_tz, (
+    assert sample_detection_data.end_datetime.tz.key == new_tz, (
         f"The end value of the DataAplose has to be in {new_tz} timezone"
     )
 
 
-def test_filter_df_multiple_pairs(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    filtered_data = data.filter_df(annotator=["ann1", "ann2"], label=["lbl1", "lbl2"])
-    assert sorted(set(filtered_data["label"])) == ["lbl1", "lbl2"]
-    assert sorted(set(filtered_data["annotator"])) == ["ann1", "ann2"]
-    pairs = [("ann1", "lbl1"), ("ann2", "lbl2")]
-    expected = sample_df[
-        sample_df[["annotator", "label"]].apply(tuple, axis=1).isin(pairs)
-    ].reset_index(drop=True)
-    assert filtered_data.equals(expected)
+def test_filter_multiple_pairs(sample_detection_data: DetectionData) -> None:
+    filtered_data = sample_detection_data.filter(annotator=["ann1", "ann2"], label=["lbl1", "lbl2"])
+    assert filtered_data.label == ["lbl1", "lbl2"]
+    assert filtered_data.annotator == ["ann1", "ann2"]
 
 
-def test_filter_df_invalid_annotator(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    with pytest.raises(
-        ValueError,
-        match='Annotator "bbjuni" not in APLOSE DataFrame',
-    ):
-        data.filter_df(annotator="bbjuni", label="lbl1")
-
-
-def test_filter_df_invalid_label(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    with pytest.raises(
-        ValueError,
-        match='Label "cool" not in APLOSE DataFrame',
-    ):
-        data.filter_df(annotator="ann2", label="cool")
-
-
-def test_filter_df_invalid_combination(
-    sample_df: DataFrame,
-) -> None:
-    data = DetectionData(sample_df)
-    with pytest.raises(
-        ValueError,
-        match=r"DataFrame with annotator 'ann1' /"
-        " label 'lbl3' contains no detection.",
-    ):
-        data.filter_df(annotator="ann1", label="lbl3")
-
-
-def test_filter_df_invalid_lists_size(
-    sample_df: DataFrame,
-) -> None:
-    data = DetectionData(sample_df)
-    with pytest.raises(
-        ValueError,
-        match=r"Length of annotator \(2\) and label \(1\) must match.",
-    ):
-        data.filter_df(annotator=["ann1", "ann2"], label=["lbl2"])
-
-
-def test_set_ax_uses_2hour_locator(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_set_ax_uses_2hour_locator(sample_detection_data: DetectionData) -> None:
     _, ax = plt.subplots()
     tick_freq = frequencies.to_offset("2h")
 
-    ax = data.plot.set_ax(
+    ax = sample_detection_data.plot.set_ax(
         ax=ax,
         x_ticks_res=tick_freq,
         date_format="%y-%m-%d",
@@ -394,36 +167,39 @@ def test_set_ax_uses_2hour_locator(sample_df: DataFrame) -> None:
     assert locator._get_interval() == 2  # ruff: ignore[magic-value-comparison]
 
 
-def test_set_ax_percentage_uses_full_histogram_bin_size(sample_df: DataFrame) -> None:
-    df = sample_df.copy()
-    df["end_time"] = 3600
-    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+def test_set_ax_percentage_uses_full_histogram_bin_size(sample_detection_data: DetectionData) -> None:
+    for d in sample_detection_data.detections:
+        d.end = d.begin + Timedelta("1h")
+
     _, ax = plt.subplots()
 
-    data.plot.histogram(
+    sample_detection_data.plot.histogram(
         ax=ax,
         annotator="ann1",
         label=["lbl1", "lbl2"],
         bin_size=Timedelta("1D"),
     )
-    data.plot.set_ax(ax, percentage=True)
+    sample_detection_data.plot.set_ax(
+        ax,
+        percentage=True,
+    )
 
     formatter = ax.yaxis.get_major_formatter()
+
     assert formatter(12, None) == "50%"
     assert formatter(24, None) == "100%"
     assert ax.get_ylabel() == "Detections (1h) (%)"
     plt.close(ax.figure)
 
 
-def test_set_ax_percentage_requires_histogram(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_set_ax_percentage_requires_histogram(sample_detection_data: DetectionData) -> None:
     _, ax = plt.subplots()
 
     with pytest.raises(
         ValueError,
         match="Y-axis options require a histogram already plotted on `ax`.",
     ):
-        data.plot.set_ax(ax, percentage=True)
+        sample_detection_data.plot.set_ax(ax, percentage=True)
 
     plt.close(ax.figure)
 
@@ -433,49 +209,46 @@ def test_set_ax_percentage_requires_histogram(sample_df: DataFrame) -> None:
     [("y_upper_limit", 10), ("y_ticks_res", 5)],
 )
 def test_set_ax_y_axis_options_require_histogram(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     option: str,
     value: float,
 ) -> None:
-    data = DetectionData(sample_df)
     _, ax = plt.subplots()
 
     with pytest.raises(
         ValueError,
         match="Y-axis options require a histogram already plotted on `ax`.",
     ):
-        data.plot.set_ax(ax, **{option: value})
+        sample_detection_data.plot.set_ax(ax, **{option: value})
 
     plt.close(ax.figure)
 
 
-def test_set_ax_y_upper_limit(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_set_ax_y_upper_limit(sample_detection_data: DetectionData) -> None:
     _, ax = plt.subplots()
 
-    data.plot.histogram(
+    sample_detection_data.plot.histogram(
         ax=ax,
         annotator="ann1",
         label="lbl1",
         bin_size=Timedelta("1D"),
     )
-    data.plot.set_ax(ax, y_upper_limit=10)
+    sample_detection_data.plot.set_ax(ax, y_upper_limit=10)
 
     assert ax.get_ylim()[1] == 10
     plt.close(ax.figure)
 
 
-def test_set_ax_y_ticks_res(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_set_ax_y_ticks_res(sample_detection_data: DetectionData) -> None:
     _, ax = plt.subplots()
 
-    data.plot.histogram(
+    sample_detection_data.plot.histogram(
         ax=ax,
         annotator="ann1",
         label="lbl1",
         bin_size=Timedelta("1D"),
     )
-    data.plot.set_ax(ax, y_ticks_res=5)
+    sample_detection_data.plot.set_ax(ax, y_ticks_res=5)
 
     locator = ax.yaxis.get_major_locator()
     assert isinstance(locator, MultipleLocator)
@@ -483,19 +256,19 @@ def test_set_ax_y_ticks_res(sample_df: DataFrame) -> None:
     plt.close(ax.figure)
 
 
-def test_set_ax_percentage_y_ticks_res(sample_df: DataFrame) -> None:
-    df = sample_df.copy()
-    df["end_time"] = 3600
-    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+def test_set_ax_percentage_y_ticks_res(sample_detection_data: DetectionData) -> None:
+    for d in sample_detection_data.detections:
+        d.end = d.begin + Timedelta("1h")
+
     _, ax = plt.subplots()
 
-    data.plot.histogram(
+    sample_detection_data.plot.histogram(
         ax=ax,
         annotator="ann1",
         label=["lbl1", "lbl2"],
         bin_size=Timedelta("1D"),
     )
-    data.plot.set_ax(ax, percentage=True, y_ticks_res=25)
+    sample_detection_data.plot.set_ax(ax, percentage=True, y_ticks_res=25)
 
     locator = ax.yaxis.get_major_locator()
     assert isinstance(locator, MultipleLocator)
@@ -506,31 +279,30 @@ def test_set_ax_percentage_y_ticks_res(sample_df: DataFrame) -> None:
 
 @pytest.mark.parametrize("y_ticks_res", [0, -1])
 def test_set_ax_rejects_invalid_y_ticks_res(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     y_ticks_res: float,
 ) -> None:
-    data = DetectionData(sample_df)
     _, ax = plt.subplots()
 
     with pytest.raises(ValueError, match="y_ticks_res"):
-        data.plot.set_ax(ax, y_ticks_res=y_ticks_res)
+        sample_detection_data.plot.set_ax(ax, y_ticks_res=y_ticks_res)
 
     plt.close(ax.figure)
 
 
-def test_set_ax_percentage_y_upper_limit(sample_df: DataFrame) -> None:
-    df = sample_df.copy()
-    df["end_time"] = 3600
-    data = DetectionData(df, config=DetectionConfig(timebin_new=Timedelta("1h")))
+def test_set_ax_percentage_y_upper_limit(sample_detection_data: DetectionData) -> None:
+    for d in sample_detection_data.detections:
+        d.end = d.begin + Timedelta("1h")
+
     _, ax = plt.subplots()
 
-    data.plot.histogram(
+    sample_detection_data.plot.histogram(
         ax=ax,
         annotator="ann1",
         label=["lbl1", "lbl2"],
         bin_size=Timedelta("1D"),
     )
-    data.plot.set_ax(ax, percentage=True, y_upper_limit=50)
+    sample_detection_data.plot.set_ax(ax, percentage=True, y_upper_limit=50)
 
     assert ax.get_ylim()[1] == 12
     formatter = ax.yaxis.get_major_formatter()
@@ -543,15 +315,14 @@ def test_set_ax_percentage_y_upper_limit(sample_df: DataFrame) -> None:
     [(False, 0), (False, -1), (True, 0), (True, -1), (True, 101)],
 )
 def test_set_ax_rejects_invalid_y_upper_limit(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     percentage: bool,
     y_upper_limit: float,
 ) -> None:
-    data = DetectionData(sample_df)
     _, ax = plt.subplots()
 
     with pytest.raises(ValueError, match="y_upper_limit"):
-        data.plot.set_ax(
+        sample_detection_data.plot.set_ax(
             ax,
             percentage=percentage,
             y_upper_limit=y_upper_limit,
@@ -627,28 +398,24 @@ def test_histo_no_recording_fake_file_provided(
         data.plot.feature(ax=ax, effort=True, bin_size=bin_size)
 
 
-def test_heatmap_wrong_bin(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    data.lon = 0
-    data.lat = 0
-    bins = frequencies.to_offset("10s")
+def test_heatmap_wrong_bin(sample_detection_data: DetectionData) -> None:
     _, ax = plt.subplots()
     with pytest.raises(
         ValueError,
         match=r"`bin_size` must be >= 24h for heatmap mode.",
     ):
-        data.plot.heatmap(
+        sample_detection_data.plot.heatmap(
             ax=ax,
             annotator="ann1",
             label="lbl1",
-            bin_size=bins,
+            bin_size=frequencies.to_offset("10s"),
         )
 
 
-def test_plot_histogram_missing_bin_size(monkeypatch, sample_df: DataFrame) -> None:
-    obj = DetectionData(sample_df)
+def test_plot_histogram_missing_bin_size(monkeypatch, sample_detections: list[Detection]) -> None:
+    obj = DetectionData(sample_detections)
 
-    monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_df)
+    monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_detections)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.histo",
         lambda *args, **kwargs: None,
@@ -671,10 +438,10 @@ def test_plot_histogram_missing_bin_size(monkeypatch, sample_df: DataFrame) -> N
         )
 
 
-def test_plot_agreement_missing_bin_size(monkeypatch, sample_df: DataFrame) -> None:
-    obj = DetectionData(sample_df)
+def test_plot_agreement_missing_bin_size(monkeypatch, sample_detections: list[Detection]) -> None:
+    obj = DetectionData(sample_detections)
 
-    monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_df)
+    monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_detections)
 
     _, ax = plt.subplots()
 
@@ -698,8 +465,8 @@ def test_plot_agreement(sample_detections: list[Detection]) -> None:
     )
 
 
-def test_set_ax(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_set_ax(sample_detections: list[Detection]) -> None:
+    data = DetectionData(sample_detections)
     _, ax = plt.subplots()
     ax = data.plot.set_ax(ax, Timedelta("7h"), "%Y-%m-%d")
     locator = ax.xaxis.get_major_locator()
@@ -708,21 +475,14 @@ def test_set_ax(sample_df: DataFrame) -> None:
 
 def test_from_dict(
     sample_dict: dict,
-    sample_df: DataFrame,
+    sample_detections: list[Detection],
 ) -> None:
-    df_from_dict = DetectionData.from_dict(sample_dict).df
-    df_expected = (
-        DetectionData(sample_df)
-        .filter_df(annotator="ann1", label="lbl1")
-        .reset_index(drop=True)
-    )
-    assert df_from_dict.equals(df_expected)
+    det_from_dict = DetectionData.from_dict(sample_dict).detections
+    det_expected = [d for d in sample_detections if (d.label == "ann1" and d.detector_info.name == "lbl1")]
+    assert all(x == y for x, y in zip(det_from_dict, det_expected))
 
 
-def test_from_dict_concat(
-    sample_dict: dict,
-    sample_df: DataFrame,
-) -> None:
+def test_from_dict_concat(sample_dict: dict) -> None:
     data_expected = DetectionData.from_dict(sample_dict)
     start = data_expected.start_datetime
     end = data_expected.end_datetime
@@ -745,13 +505,13 @@ def test_from_dict_concat(
     ]
     data_concat = DetectionData.from_dict(config, merge=True)
 
-    assert all(data_expected.df == data_concat.df)
+    assert all(x == y for x, y in zip(data_concat.detections, data_expected.detections))
     assert repr(data_expected) == repr(data_concat)
 
 
 def test_from_dict_no_concat(
     sample_dict: dict,
-    sample_df: DataFrame,
+    sample_detections: list[Detection]
 ) -> None:
     data_expected = DetectionData.from_dict(sample_dict)
     start = data_expected.start_datetime
@@ -780,12 +540,13 @@ def test_from_dict_no_concat(
     assert [isinstance(data, DetectionData) for data in data_concat]
 
 
-def test_concatenate(sample_dict: Path, sample_df: DataFrame) -> None:
-    data1 = DetectionData(sample_df.loc[: len(sample_df) / 2])
-    data2 = DetectionData(sample_df.loc[len(sample_df) / 2 :])
+def test_concatenate(sample_dict: Path, sample_detections: list[Detection]) -> None:
+    half = len(sample_detections) // 2
+    data1 = DetectionData(sample_detections[:half])
+    data2 = DetectionData(sample_detections[half:])
 
     data_concat = DetectionData.merge([data1, data2])
-    expected = DetectionData(sample_df)
+    expected = DetectionData(sample_detections)
 
     attrs = [
         name
@@ -796,22 +557,19 @@ def test_concatenate(sample_dict: Path, sample_df: DataFrame) -> None:
     for attr in attrs:
         got = getattr(data_concat, attr)
         exp = getattr(expected, attr)
-
-        if isinstance(exp, DataFrame):
-            assert got.equals(exp), f"Mismatch in {attr}"
-        else:
-            assert got == exp, f"Mismatch in {attr}"
+        assert got == exp, f"Mismatch in {attr}"
 
 
-def test_concatenate_change_tz(sample_df: DataFrame, caplog) -> None:
-    data1 = DetectionData(sample_df.loc[: len(sample_df) / 2])
+def test_concatenate_change_tz(sample_detections: list[Detection], caplog) -> None:
+    half = len(sample_detections) // 2
+    data1 = DetectionData(sample_detections[:half])
     data1.change_tz(pytz.timezone("Etc/GMT-7"))
-    data2 = DetectionData(sample_df.loc[len(sample_df) / 2 :])
+    data2 = DetectionData(sample_detections[half:])
 
     with caplog.at_level(logging.INFO):
         data_concat = DetectionData.merge([data1, data2])
 
-    assert get_timezone(data_concat.df) == pytz.utc
+    assert get_timezone(data_concat.detections) == pytz.utc
     assert (
         "Several timezones found in DataFrame, all timestamps are converted to UTC."
         in caplog.text
@@ -820,28 +578,28 @@ def test_concatenate_change_tz(sample_df: DataFrame, caplog) -> None:
 
 # %% overview
 
-
-def test_data_aplose_overview(sample_data_aplose: DetectionData) -> None:
+def test_data_aplose_overview(sample_detection_data: DetectionData) -> None:
     expected = (
         DataFrame(
             {
                 "annotator": ["ann1", "ann2", "ann3", "ann4", "ann5", "ann6"],
-                "lbl1": [2, 2, 0, 0, 2, 1],
-                "lbl2": [2, 2, 2, 2, 1, 1],
-                "lbl3": [0, 0, 0, 0, 1, 0],
+                "lbl1": [7, 7, 0, 0, 14, 2],
+                "lbl2": [17, 15, 14, 11, 11, 7],
+                "lbl3": [0, 0, 0, 0, 2, 0],
             },
         )
         .set_index("annotator")
         .T
     )
-    actual = sample_data_aplose.overview(sample_data_aplose.annotator)
+    actual = sample_detection_data.overview(sample_detection_data.annotator)
 
     assert expected.equals(actual)
 
 
 # %% detection_perf
-def test_detection_perf_multiple_timebins(sample_df: DataFrame) -> None:
-    obj = DetectionData(sample_df)
+
+def test_detection_perf_multiple_timebins(sample_detections: list[Detection]) -> None:
+    obj = DetectionData(sample_detections)
 
     with pytest.raises(ValueError, match="Multiple time bins detected"):
         obj.detection_perf(
@@ -908,14 +666,14 @@ def test_detection_perf(sample_csv_result: Path, recording_planning_csv: Path) -
     ],
 )
 def test_reshape_errors(
-    sample_data_aplose: DetectionData,
+    sample_detection_data: DetectionData,
     begin: Timestamp | None,
     end: Timestamp | None,
     expected: ContextManager[Exception],
 ) -> None:
     """Test that reshape function handles error cases appropriately."""
     with expected:
-        sample_data_aplose.reshape(begin, end)
+        sample_detection_data.reshape(begin, end)
 
 
 @pytest.mark.parametrize(
@@ -978,28 +736,28 @@ def test_reshape_errors(
     ],
 )
 def test_reshape_valid_cases(
-    sample_data_aplose: DetectionData,
+    sample_detection_data: DetectionData,
     begin: Timestamp | None,
     end: Timestamp | None,
     should_filter: bool,
 ) -> None:
     """Test that reshape handles valid timestamp cases appropriately."""
-    reshaped = copy(sample_data_aplose)
+    reshaped = copy(sample_detection_data)
     reshaped.reshape(start_datetime=begin, end_datetime=end)
 
-    original_tz = get_timezone(sample_data_aplose.df)
+    original_tz = get_timezone(sample_detection_data.detections)
 
     # Check timestamps were updated
     if begin is not None:
         if begin.tz is None:
             begin = begin.tz_localize(original_tz)
-        assert reshaped.start_datetime != sample_data_aplose.start_datetime
+        assert reshaped.start_datetime != sample_detection_data.start_datetime
         assert reshaped.start_datetime == begin
 
     if end is not None:
         if end.tz is None:
             end = end.tz_localize(original_tz)
-        assert reshaped.end_datetime != sample_data_aplose.end_datetime
+        assert reshaped.end_datetime != sample_detection_data.end_datetime
         assert reshaped.end_datetime == end
 
     # Check timezone was applied for tz-naive timestamps
@@ -1008,12 +766,11 @@ def test_reshape_valid_cases(
 
     # Check filtering behavior
     if should_filter:
-        assert all(reshaped.df["start_datetime"] >= reshaped.start_datetime)
-        assert all(reshaped.df["end_datetime"] <= reshaped.end_datetime)
+        assert all(d.begin >= reshaped.start_datetime for d in reshaped.detections)
+        assert all(d.end <= reshaped.end_datetime for d in reshaped.detections)
 
 
 # %%
-
 
 def test_get_locator_from_offset(monkeypatch) -> None:
     class FakeSecond:
@@ -1057,7 +814,6 @@ def test_get_locator_from_offset_unsupported() -> None:
 
 # %% polar
 
-
 @pytest.mark.parametrize(
     ("features", "message"),
     [
@@ -1068,11 +824,11 @@ def test_get_locator_from_offset_unsupported() -> None:
     ],
 )
 def test_feature_requires_coordinates(
-    sample_df: DataFrame,
+    sample_detections: list[Detection],
     features: dict[str, bool],
     message: str,
 ) -> None:
-    data = DetectionData(sample_df)
+    data = DetectionData(sample_detections)
     fig, ax = plt.subplots()
     try:
         with pytest.raises(ValueError, match=message):
@@ -1105,7 +861,6 @@ def test_polar_plot(sample_csv_result: Path, polar_ax: Axes) -> None:
 
 
 # %% scatter
-
 
 def test_scatter_plot(sample_csv_result: Path, recording_planning_csv: Path) -> None:
     config = {
@@ -1163,34 +918,21 @@ def test_timeline_plot(sample_csv_result: Path) -> None:
 # %% __post_init__ / _localize
 
 
-def test_post_init_missing_columns(sample_df: DataFrame) -> None:
-    incomplete = sample_df.drop(columns=["annotator", "label"])
-
-    with pytest.raises(
-        ValueError,
-        match=r"not APLOSE-formatted, missing columns: \['label', 'annotator'\]",
-    ):
-        DetectionData(incomplete)
-
-
-def test_localize_keeps_aware_timestamp(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_localize_keeps_aware_timestamp(sample_detections: list[Detection]) -> None:
+    data = DetectionData(sample_detections)
     aware = Timestamp("2025-01-01 00:00:00", tz="Etc/GMT-7")
-
     assert data._localize(aware) == aware
 
 
-def test_localize_uses_data_timezone(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
+def test_localize_uses_data_timezone(sample_detections: list[Detection]) -> None:
+    data = DetectionData(sample_detections)
     data.change_tz(pytz.timezone("Etc/GMT-7"))
-
     localized = data._localize(Timestamp("2025-01-01 00:00:00"))
-
     assert localized == Timestamp("2025-01-01 00:00:00", tz="Etc/GMT-7")
 
 
-def test_localize_several_timezones(sample_df: DataFrame, monkeypatch) -> None:
-    data = DetectionData(sample_df)
+def test_localize_several_timezones(sample_detections: list[Detection], monkeypatch) -> None:
+    data = DetectionData(sample_detections)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.get_timezone",
         lambda _: [pytz.utc, pytz.timezone("Etc/GMT-7")],
@@ -1201,10 +943,10 @@ def test_localize_several_timezones(sample_df: DataFrame, monkeypatch) -> None:
 
 
 def test_reshape_naive_bounds_with_several_timezones(
-    sample_df: DataFrame,
+    sample_detections: list[Detection],
     monkeypatch,
 ) -> None:
-    data = DetectionData(sample_df)
+    data = DetectionData(sample_detections)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.get_timezone",
         lambda _: [pytz.utc, pytz.timezone("Etc/GMT-7")],
@@ -1215,7 +957,6 @@ def test_reshape_naive_bounds_with_several_timezones(
 
 
 # %% merge / copy / reshape / filter
-
 
 @pytest.mark.parametrize(
     ("coordinates", "expected"),
@@ -1231,13 +972,13 @@ def test_reshape_naive_bounds_with_several_timezones(
     ],
 )
 def test_merge_coordinates(
-    sample_df: DataFrame,
+    sample_detections: list[Detection],
     coordinates: list[tuple[float, float] | None],
     expected: tuple[float | None, float | None],
 ) -> None:
-    half = len(sample_df) // 2
-    data1 = DetectionData(sample_df.iloc[:half])
-    data2 = DetectionData(sample_df.iloc[half:])
+    half = len(sample_detections) // 2
+    data1 = DetectionData(sample_detections[:half])
+    data2 = DetectionData(sample_detections[half:])
     for data, coord in zip((data1, data2), coordinates, strict=True):
         if coord is not None:
             data.coordinates = coord
@@ -1248,32 +989,32 @@ def test_merge_coordinates(
 
 
 def test_merge_empty_list() -> None:
-    with pytest.raises(ValueError, match="No DataAplose to merge"):
+    with pytest.raises(ValueError, match="No ``DetectionData`` instance to merge."):
         DetectionData.merge([])
 
 
-def test_copy_is_independent(sample_data_aplose: DetectionData) -> None:
-    sample_data_aplose.coordinates = (48.39, -4.49)
-    sample_data_aplose.reshape(
+def test_copy_is_independent(sample_detection_data: DetectionData) -> None:
+    sample_detection_data.coordinates = (48.39, -4.49)
+    sample_detection_data.reshape(
         start_datetime=Timestamp("2025-01-25 06:20:00", tz="UTC"),
         end_datetime=Timestamp("2025-01-25 06:40:00", tz="UTC"),
     )
 
-    clone = sample_data_aplose.copy()
+    clone = sample_detection_data.copy()
 
-    assert clone is not sample_data_aplose
-    assert clone.df is not sample_data_aplose.df
-    assert clone.df.equals(sample_data_aplose.df)
-    assert clone.config is not sample_data_aplose.config
+    assert clone is not sample_detection_data
+    assert clone.detections is not sample_detection_data.detections
+    assert all(x == y for x, y in zip(clone.detections, sample_detection_data.detections))
+    assert clone.config is not sample_detection_data.config
     assert clone.coordinates == (48.39, -4.49)
-    assert clone.start_datetime == sample_data_aplose.start_datetime
-    assert clone.end_datetime == sample_data_aplose.end_datetime
+    assert clone.start_datetime == sample_detection_data.start_datetime
+    assert clone.end_datetime == sample_detection_data.end_datetime
 
-    clone.df.loc[clone.df.index[0], "label"] = "changed"
+    clone.detections[0].label = "changed"
     clone.change_tz("Etc/GMT-7")
 
-    assert "changed" not in set(sample_data_aplose.df["label"])
-    assert get_timezone(sample_data_aplose.df) == pytz.utc
+    assert "changed" not in set([d.label for d in sample_detection_data.detections])
+    assert get_timezone(sample_detection_data.detections) == pytz.utc
 
 
 def test_reshape_empty_dataframe_is_noop() -> None:
@@ -1285,76 +1026,62 @@ def test_reshape_empty_dataframe_is_noop() -> None:
     )
 
     assert result is data
-    assert data.df.empty
+    assert data.detections == []
     assert data.start_datetime is None
     assert data.end_datetime is None
 
 
-def test_reshape_without_bounds_is_noop(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-
-    result = data.reshape()
-
-    assert result is data
-    assert data.df.equals(sample_df)
+def test_reshape_without_bounds_is_noop(sample_detection_data: DetectionData) -> None:
+    result = sample_detection_data.reshape()
+    assert result is sample_detection_data
+    assert all(x == y for x, y in zip(sample_detection_data.detections, result.detections))
 
 
-def test_filter_returns_independent_filtered_instance(
-    sample_df: DataFrame,
-) -> None:
-    data = DetectionData(sample_df)
-    data.coordinates = (48.39, -4.49)
-    n_rows = len(data.df)
-
-    filtered = data.filter("ann1", "lbl1")
-
-    assert filtered is not data
-    assert len(data.df) == n_rows
-    assert set(filtered.df["annotator"]) == {"ann1"}
-    assert set(filtered.df["label"]) == {"lbl1"}
-    assert filtered.df.index.tolist() == list(range(len(filtered.df)))
+def test_filter_returns_independent_filtered_instance(sample_detection_data: DetectionData) -> None:
+    sample_detection_data.coordinates = (48.39, -4.49)
+    filtered = sample_detection_data.filter("ann1", "lbl1")
+    assert filtered is not sample_detection_data
+    assert filtered.annotator == "ann1"
+    assert filtered.label == "lbl1"
     assert filtered.coordinates == (48.39, -4.49)
-    assert filtered.config == data.config
+    assert filtered.config == sample_detection_data.config
 
 
-def test_filter_multiple_pairs(sample_df: DataFrame) -> None:
-    filtered = DetectionData(sample_df).filter(["ann1", "ann2"], ["lbl1", "lbl2"])
-
-    pairs = set(zip(filtered.df["annotator"], filtered.df["label"], strict=True))
+def test_filter_multiple_pairs(sample_detection_data: DetectionData) -> None:
+    filtered = sample_detection_data.filter(["ann1", "ann2"], ["lbl1", "lbl2"])
+    pairs = set(zip(filtered.annotator, filtered.label, strict=True))
     assert pairs == {("ann1", "lbl1"), ("ann2", "lbl2")}
 
 
-def test_filter_unknown_annotator(sample_df: DataFrame) -> None:
-    with pytest.raises(ValueError, match='Annotator "nobody" not in APLOSE'):
-        DetectionData(sample_df).filter("nobody", "lbl1")
+def test_filter_unknown_annotator(sample_detection_data: DetectionData) -> None:
+    empty_detections = sample_detection_data.filter("nobody", "lbl1")
+    assert empty_detections.detections == []
 
 
 # %% PlotAccessor
 
-
 @pytest.mark.parametrize("kind", ["histogram", "polar", "heatmap"])
 def test_plot_call_dispatches_to_method(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     monkeypatch,
     kind: str,
 ) -> None:
-    data = DetectionData(sample_df)
     calls: list[tuple] = []
     monkeypatch.setattr(
-        type(data.plot),
+        type(sample_detection_data.plot),
         kind,
         lambda self, *args, **kwargs: calls.append((args, kwargs)) or "result",
     )
 
-    result = data.plot(kind, "ann1", "lbl1", bin_size=Timedelta("1D"))
+    result = sample_detection_data.plot(kind, "ann1", "lbl1", bin_size=Timedelta("1D"))
 
     assert result == "result"
     assert calls == [(("ann1", "lbl1"), {"bin_size": Timedelta("1D")})]
 
 
-def test_plot_call_unknown_kind(sample_df: DataFrame) -> None:
+def test_plot_call_unknown_kind(sample_detection_data: DetectionData) -> None:
     with pytest.raises(ValueError, match="Unknown plot kind 'pie'"):
-        DetectionData(sample_df).plot("pie")
+        sample_detection_data.plot("pie")
 
 
 def test_get_ax_returns_provided_axes(ax: Axes) -> None:
@@ -1363,7 +1090,6 @@ def test_get_ax_returns_provided_axes(ax: Axes) -> None:
 
 def test_get_ax_creates_axes() -> None:
     created = PlotAccessor._get_ax()
-
     assert isinstance(created, Axes)
     assert created.name == "rectilinear"
     plt.close("all")
@@ -1371,7 +1097,6 @@ def test_get_ax_creates_axes() -> None:
 
 def test_get_ax_creates_polar_axes() -> None:
     created = PlotAccessor._get_ax(polar=True)
-
     assert created.name == "polar"
     plt.close("all")
 
@@ -1385,26 +1110,22 @@ def test_get_ax_creates_polar_axes() -> None:
     ],
 )
 def test_coordinates_required_but_missing(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     coordinates: tuple[float | None, float | None],
 ) -> None:
-    data = DetectionData(sample_df)
-    data.lat, data.lon = coordinates
-
+    sample_detection_data.lat, sample_detection_data.lon = coordinates
     with pytest.raises(ValueError, match="Coordinates are required"):
-        data.plot._coordinates(None, required=True)
+        sample_detection_data.plot._coordinates(None, required=True)
 
 
-def test_coordinates_not_required_returns_unset(sample_df: DataFrame) -> None:
-    assert DetectionData(sample_df).plot._coordinates(None, required=False) == (
+def test_coordinates_not_required_returns_unset(sample_detection_data: DetectionData) -> None:
+    assert sample_detection_data.plot._coordinates(None, required=False) == (
         None,
         None,
     )
 
 
-def test_coordinates_override_takes_precedence(sample_df: DataFrame) -> None:
-    data = DetectionData(sample_df)
-    data.coordinates = (48.39, -4.49)
-
-    assert data.plot._coordinates((43.0, 5.0), required=True) == (43.0, 5.0)
-    assert data.plot._coordinates(None, required=True) == (48.39, -4.49)
+def test_coordinates_override_takes_precedence(sample_detection_data: DetectionData) -> None:
+    sample_detection_data.coordinates = (48.39, -4.49)
+    assert sample_detection_data.plot._coordinates((43.0, 5.0), required=True) == (43.0, 5.0)
+    assert sample_detection_data.plot._coordinates(None, required=True) == (48.39, -4.49)

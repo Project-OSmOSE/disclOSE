@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import logging
-from copy import copy as _copy
+from copy import deepcopy as _deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import product
 from pathlib import Path
@@ -163,11 +163,6 @@ def _get_locator_from_offset(
     raise ValueError(msg)
 
 
-def empty_dataframe() -> DataFrame:
-    """Return an empty DataFrame with the mandatory APLOSE columns."""
-    return DataFrame(columns=APLOSE_COLUMNS)
-
-
 @dataclass(eq=False)
 class DetectionData:
     """Handle APLOSE-formatted detections.
@@ -227,6 +222,10 @@ class DetectionData:
         """Return the same summary as `__str__`."""
         return self.__str__()
 
+    def __post_init__(self):
+        if self.detections != []:
+            self.detections = sorted(self.detections, key=lambda d: (d.begin, d.label, d.detector_info.name))
+        # TODO: reshape detection if ``Detection`` instance created with detection arg and dict using a timebin_new
     # %% properties
 
     @property
@@ -290,9 +289,9 @@ class DetectionData:
 
         Timezone-aware timestamps are returned untouched.
         """
-        if timestamp.tz is not None or self.df.empty:
+        if timestamp.tz is not None or not self.detections:
             return timestamp
-        tz = get_timezone(self.df)
+        tz = get_timezone(self.detections)
         if isinstance(tz, list):
             msg = (
                 "Cannot localize a naive timestamp: the data has several timezones. "
@@ -416,13 +415,21 @@ class DetectionData:
 
         """
         if not datasets:
-            msg = "No ``Detectiondata`` instance to merge."
+            msg = "No ``DetectionData`` instance to merge."
             raise ValueError(msg)
 
         detections = [d for ds in datasets for d in ds.detections]
         detections = sorted(detections, key=lambda d: (d.begin, d.label, d.detector_info.name))
 
         obj = cls(detections=detections, config=DetectionConfig.merge([d.config for d in datasets]))
+        starts = [ds.start_datetime for ds in datasets]
+        ends = [ds.end_datetime for ds in datasets]
+        obj._start_datetime = min(
+            (value for value in starts if value is not None), default=None
+        )
+        obj._end_datetime = max(
+            (value for value in ends if value is not None), default=None
+        )
 
         coordinates = {d.coordinates for d in datasets if None not in d.coordinates}
         if len(coordinates) == 1:
@@ -440,10 +447,10 @@ class DetectionData:
     # %% transformations
 
     def copy(self) -> Self:
-        """Return an independent copy (the DataFrame is copied)."""
-        new = replace(self, df=self.df.copy(), config=_copy(self.config))
-        new._start_datetime = self._start_datetime  # ruff: ignore[private-member-access]
-        new._end_datetime = self._end_datetime  # ruff: ignore[private-member-access]
+        """Return an independent copy of the data and its configuration."""
+        new = replace(self, detections=_deepcopy(self.detections), config=_deepcopy(self.config))
+        new._start_datetime = self._start_datetime
+        new._end_datetime = self._end_datetime
         return new
 
     def reshape(
@@ -471,6 +478,8 @@ class DetectionData:
         """
         if start_datetime is None and end_datetime is None:
             logger.debug("No begin/end timestamps provided, nothing to reshape.")
+            self._start_datetime = min(d.begin for d in self.detections)
+            self._end_datetime = max(d.end for d in self.detections)
             return self
         if not self.detections:
             logger.debug("Empty `Detection` list, nothing to reshape.")
@@ -570,7 +579,7 @@ class DetectionData:
         self,
         annotator: str | list[str],
         label: str | list[str],
-    ) -> Self:
+    ) -> DetectionData:
         """Return a new ``DetectionData`` containing only selected detections.
 
         Parameters
@@ -588,7 +597,9 @@ class DetectionData:
 
         """
         filtered = self.copy()
-        filtered.df = self.filter_df(annotator, label)
+        label = [label] if isinstance(label, str) else label
+        annotator = [annotator] if isinstance(annotator, str) else annotator
+        filtered.detections = [d for d in filtered.detections if (d.label in label and d.detector_info.name in annotator)]
         return filtered
 
     # %% analysis
@@ -1228,18 +1239,18 @@ class PlotAccessor:
         ax: Axes | None
             Optional Axes to plot on; created automatically when omitted.
         annotator, label: str | list[str]
-            Selection, see :meth:`DetectionData.filter_df`.
+            Annotator and label selection.
         color: list[str] | None
             One color per label.
 
         """
         ax = self._get_ax(ax)
         data = self._data
-        df_filtered = data.filter_df(annotator, label)
+        filtered_detections = [d for d in data.detections if (d.label == label or d.detector_info.name == annotator)]
 
         ax.set_xlim(data.start_datetime, data.end_datetime)
         result = timeline(
-            df=df_filtered,
+            detections=filtered_detections,
             ax=ax,
             color=color,
         )
