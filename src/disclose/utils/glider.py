@@ -342,7 +342,7 @@ def compute_acoustic_diversity(
     )
 
     # delete duplicate detection in case several users annotated the same segment
-    det = drop_duplicates(detections, ["label", "begin"])
+    detections = drop_duplicates(detections, ["label", "begin"])
 
     # unix time of detections
     time_det_unix = [ts.begin.timestamp() for ts in detections]
