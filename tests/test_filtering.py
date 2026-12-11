@@ -243,7 +243,7 @@ def test_filter_by_freq_out_of_range(sample_detections: list[Detection], f_min, 
     assert result == []
 
 
-# %% filter_by_confidence # TODO: need osekit upgrade
+# %% filter_by_confidence
 
 def test_filter_by_confidence_valid(sample_detections: list[Detection]) -> None:
     det = filter_by_confidence(sample_detections, 0.5)
@@ -265,12 +265,12 @@ def test_filter_by_confidence_empty(sample_detections: list[Detection]) -> None:
     [
         pytest.param(
             -0.5,
-            "confidence must be between 0 and 1, got -0.5.",
+            "`confidence` must be between 0 and 1, got -0.5.",
             id="negative_conf",
         ),
         pytest.param(
             10,
-            "confidence must be between 0 and 1, got 10.",
+            "`confidence` must be between 0 and 1, got 10.",
             id="above_one_conf",
         ),
     ],
@@ -278,12 +278,6 @@ def test_filter_by_confidence_empty(sample_detections: list[Detection]) -> None:
 def test_filter_by_confidence_wrong_value(sample_detections: list[Detection], conf, expected_msg):
     with pytest.raises(ValueError, match=expected_msg):
         filter_by_confidence(sample_detections, conf)
-
-
-def test_filter_by_confidence_missing_column(sample_detections: list[Detection]) -> None:
-    det = sample_detections.drop(columns=["confidence"])
-    assert det.equals(filter_by_confidence(det, 0.5))
-
 
 # %% filter_weak_strong_detection
 

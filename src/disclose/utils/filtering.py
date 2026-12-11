@@ -147,34 +147,48 @@ def filter_by_label(
     return [d for d in detections if d.label in label]
 
 
-def filter_by_confidence(detections: list[Detection], confidence: float | None) -> DataFrame:
-    """Return detections with a minimum score.
+def filter_by_confidence(
+    detections: list[Detection],
+    confidence: float | None,
+) -> list[Detection]:
+    """Return detections whose normalized confidence is at least ``confidence``.
 
     Parameters
     ----------
-    detections: list[Detection]
-       ``Detection`` list.
+    detections : list[Detection]
+        Input detections.
     confidence : float | None
-        Minimum confidence threshold (inclusive). ``None`` or ``0`` leaves the
-        DataFrame unchanged; if the column is absent, it is also left unchanged.
+        Minimum normalized confidence threshold (inclusive, in [0, 1]).
+        ``None`` (or ``0``) disables filtering.
 
     Returns
     -------
-    DataFrame
-        Filtered DataFrame containing only detections with confidence >= min_confidence.
-
+    list[Detection]
+        Detections with ``confidence_indicator.level / maximum_level >= confidence``.
+        Returns a shallow copy of the input when filtering is disabled.
     """
-    if not confidence:
-        return detections
+    if confidence is None or confidence == 0:
+        return list(detections)
 
-    if not 0 <= confidence <= 1:
-        msg = f"confidence must be between 0 and 1, got {confidence}."
+    if not 0 < confidence <= 1:
+        msg = f"`confidence` must be between 0 and 1, got {confidence}."
         raise ValueError(msg)
 
-    if "confidence" not in df.columns:
-        return df
+    filtered: list[Detection] = []
+    for d in detections:
+        indicator = d.confidence_indicator
+        if indicator is None or not indicator.maximum_level:
+            continue
 
-    return df[df["confidence"] >= confidence]
+        conf = indicator.level / indicator.maximum_level
+        if not 0 <= conf <= 1:
+            msg = f"confidence must be between 0 and 1, got {conf}."
+            raise ValueError(msg)
+
+        if conf >= confidence:
+            filtered.append(d)
+
+    return filtered
 
 
 def drop_legacy_if_new_exists(df: DataFrame, legacy: str, new: str) -> DataFrame:
