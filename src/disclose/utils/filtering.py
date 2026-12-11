@@ -147,13 +147,13 @@ def filter_by_label(
     return [d for d in detections if d.label in label]
 
 
-def filter_by_score(df: DataFrame, confidence: float | None) -> DataFrame:
+def filter_by_confidence(detections: list[Detection], confidence: float | None) -> DataFrame:
     """Return detections with a minimum score.
 
     Parameters
     ----------
-    df : DataFrame
-        APLOSE-formatted DataFrame containing a 'confidence' column.
+    detections: list[Detection]
+       ``Detection`` list.
     confidence : float | None
         Minimum confidence threshold (inclusive). ``None`` or ``0`` leaves the
         DataFrame unchanged; if the column is absent, it is also left unchanged.
@@ -165,7 +165,7 @@ def filter_by_score(df: DataFrame, confidence: float | None) -> DataFrame:
 
     """
     if not confidence:
-        return df
+        return detections
 
     if not 0 <= confidence <= 1:
         msg = f"confidence must be between 0 and 1, got {confidence}."
@@ -337,7 +337,7 @@ def check_timestamp(detections: list[Detection], timestamp_audio: list[Timestamp
     Parameters
     ----------
     detections: list[Detection]
-       Detection instance.
+        ``Detections`` list.
     timestamp_audio: list[Timestamp] | None
         Audio-file start timestamp corresponding to each detection row.
 
@@ -348,7 +348,7 @@ def check_timestamp(detections: list[Detection], timestamp_audio: list[Timestamp
 
     """
     if timestamp_audio is None:
-        msg = "`timestamp_audio` is empty"
+        msg = "`timestamp_wav` is empty"
         raise ValueError(msg)
     if len(timestamp_audio) != len(detections):
         msg = "`timestamp_audio` is not the same length as `detections`"
@@ -659,7 +659,7 @@ def load_detections(config: DetectionConfig) -> list[Detection]:
     detections = filter_by_annotator(detections, annotator=config.annotator)
     detections = filter_by_label(detections, label=config.label)
     detections = filter_by_freq(detections, config.min_frequency, config.max_frequency)
-    detections = filter_by_score(detections, config.confidence)
+    detections = filter_by_confidence(detections, config.confidence)
     filename_ts = get_filename_timestamps(detections, config.filename_format)
     detections = reshape_timebin(
         detections=detections,
