@@ -173,25 +173,19 @@ def sample_detection_data(sample_csv_result: Path) -> DetectionData | list[Detec
 
 
 @pytest.fixture
-def sample_df_counts(sample_df: DataFrame) -> DataFrame:
-    df_filtered = sample_df[
-        (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
-    ]
-    return get_count(df_filtered, Timedelta("10min"))
+def sample_df_counts(sample_detections: list[Detection]) -> DataFrame:
+    det = [d for d in sample_detections if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")]
+    return get_count(det, Timedelta("10min"))
 
 
 @pytest.fixture
-def df_ann1_lbl1(sample_df: DataFrame) -> DataFrame:
+def det_ann1_lbl1(sample_detections: list[Detection]) -> list[Detection]:
     """Weak detections of a single annotator/label pair."""
-    return sample_df[
-        (sample_df["annotator"] == "ann1")
-        & (sample_df["label"] == "lbl1")
-        & (sample_df["type"] == "WEAK")
-    ].reset_index(drop=True)
+    return [d for d in sample_detections if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")]
 
 
 @pytest.fixture
-def time_range(df_ann1_lbl1: DataFrame) -> DatetimeIndex:
+def time_range(det_ann1_lbl1: DataFrame) -> DatetimeIndex:
     return date_range("2025-01-25", "2025-01-27", freq="D", tz="UTC")
 
 

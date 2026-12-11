@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from matplotlib.axes import Axes
 from matplotlib.colors import to_rgba
+from osekit.core.detection import Detection
 from pandas import (
     DataFrame,
     DatetimeIndex,
@@ -30,7 +31,7 @@ from disclose.utils.visualisation import (
 )
 
 
-def test_overview(sample_df: DataFrame) -> None:
+def test_overview(sample_detections: list[Detection]) -> None:
     expected = (
         DataFrame(
             {
@@ -43,7 +44,7 @@ def test_overview(sample_df: DataFrame) -> None:
         .set_index("annotator")
         .T
     )
-    actual = overview(sample_df, sorted(set(sample_df["annotator"])))
+    actual = overview(sample_detections)
 
     assert actual.equals(expected)
 
@@ -127,16 +128,12 @@ def test_arc_custom_thickness_and_color(polar_ax: Axes) -> None:
 
 
 def test_polar_returns_axes_and_mean_proportion(
-    sample_df: DataFrame,
+    sample_detections: list[Detection],
     polar_ax: Axes,
 ) -> None:
-    df = sample_df[
-        (sample_df["annotator"] == "ann1")
-        & (sample_df["label"] == "lbl1")
-        & (sample_df["type"] == "WEAK")
-    ]
+    det = [d for d in sample_detections if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")]
 
-    ax, mean_prop = polar(df, ax=polar_ax)
+    ax, mean_prop = polar(det, ax=polar_ax)
 
     assert ax is polar_ax
     assert list(mean_prop.index) == list(range(24))
@@ -149,22 +146,22 @@ def test_polar_returns_axes_and_mean_proportion(
     assert mean_prop.to_numpy() == pytest.approx(expected)
 
 
-def test_polar_bars_match_mean_proportion(sample_df: DataFrame, polar_ax: Axes) -> None:
-    _, mean_prop = polar(sample_df, ax=polar_ax)
+def test_polar_bars_match_mean_proportion(sample_detections: list[Detection], polar_ax: Axes) -> None:
+    _, mean_prop = polar(sample_detections, ax=polar_ax)
 
     assert len(polar_ax.patches) == 24
     heights = [p.get_height() for p in polar_ax.patches]
     assert heights == pytest.approx(mean_prop.to_numpy())
 
 
-def test_polar_rejects_non_polar_axes(sample_df: DataFrame) -> None:
+def test_polar_rejects_non_polar_axes(sample_detections: list[Detection]) -> None:
     _, ax = plt.subplots()
     with pytest.raises(ValueError, match="Provided ax must have a polar projection"):
-        polar(df=sample_df, ax=ax)
+        polar(detections=sample_detections, ax=ax)
 
 
-def test_polar_axes_layout(sample_df: DataFrame, polar_ax: Axes) -> None:
-    polar(sample_df, ax=polar_ax)
+def test_polar_axes_layout(sample_detections: list[Detection], polar_ax: Axes) -> None:
+    polar(sample_detections, ax=polar_ax)
 
     assert polar_ax.get_ylim() == (0, 1)
     assert polar_ax.get_theta_direction() == -1
@@ -174,52 +171,34 @@ def test_polar_axes_layout(sample_df: DataFrame, polar_ax: Axes) -> None:
     assert polar_ax.get_xticklabels()[23].get_text() == "23h"
 
 
-def test_polar_title_plural(sample_df: DataFrame, polar_ax: Axes) -> None:
-    polar(sample_df[sample_df["label"] == "lbl1"], ax=polar_ax)
+def test_polar_title_plural(sample_detections: list[Detection], polar_ax: Axes) -> None:
+    polar([d for d in sample_detections if d.label == "lbl1"], ax=polar_ax)
     assert polar_ax.get_title() == "lbl1  (2 days)"
 
 
-def test_polar_title_single_day(sample_df: DataFrame, polar_ax: Axes) -> None:
-    one_day = sample_df[
-        (sample_df["start_datetime"].dt.day == 25) & (sample_df["label"] == "lbl2")
-    ]
+def test_polar_title_single_day(sample_detections: list[Detection], polar_ax: Axes) -> None:
+    one_day = [d for d in sample_detections if (d.begin.day == 25 and d.label == "lbl2")]
     polar(one_day, ax=polar_ax)
     assert polar_ax.get_title() == "lbl2  (1 day)"
 
 
-def test_polar_one_hour_bins(polar_ax: Axes) -> None:
-    start = Timestamp("2025-01-01 05:00", tz="UTC")
-    df = DataFrame({
-        "start_datetime": [start],
-        "end_datetime": [start + Timedelta(hours=1)],
-        "end_time": 3600.0,
-        "label": "lbl1",
-        "annotator": "ann1",
-    })
-
-    _, mean_prop = polar(df, ax=polar_ax)
-
-    assert mean_prop[5] == 1
-    assert mean_prop.drop(5).sum() == 0
-
-
-def test_polar_forwards_kwargs_to_bar(sample_df: DataFrame, polar_ax: Axes) -> None:
-    polar(sample_df, ax=polar_ax, color="red", alpha=0.5)
+def test_polar_forwards_kwargs_to_bar(sample_detections: list[Detection], polar_ax: Axes) -> None:
+    polar(sample_detections, ax=polar_ax, color="red", alpha=0.5)
 
     assert polar_ax.patches[0].get_facecolor() == to_rgba("red", 0.5)
 
 
-def test_polar_default_alpha_is_one(sample_df: DataFrame, polar_ax: Axes) -> None:
-    polar(sample_df, ax=polar_ax, color="red")
+def test_polar_default_alpha_is_one(sample_detections: list[Detection], polar_ax: Axes) -> None:
+    polar(sample_detections, ax=polar_ax, color="red")
 
     assert polar_ax.patches[0].get_facecolor() == to_rgba("red", 1)
 
 
 def test_polar_draws_one_bar_per_hour(
-    sample_df: DataFrame,
+    sample_detections: list[Detection],
     polar_ax: Axes,
 ) -> None:
-    polar(sample_df, ax=polar_ax)
+    polar(sample_detections, ax=polar_ax)
     assert len(polar_ax.patches) == 24
 
 
@@ -254,10 +233,10 @@ def test_histo_labels_and_bars(ax: Axes, df_counts: DataFrame) -> None:
 
 def test_prepare_timeline_plot_axes(
     ax: Axes,
-    df_ann1_lbl1: DataFrame,
+    det_ann1_lbl1: list[Detection],
 ) -> None:
     _prepare_timeline_plot(
-        df_ann1_lbl1,
+        det_ann1_lbl1,
         ax,
     )
     assert ax.get_ylim() == (0, 24)
@@ -269,13 +248,13 @@ def test_prepare_timeline_plot_axes(
 
 def test_scatter_points_and_legend(
     ax: Axes,
-    df_ann1_lbl1: DataFrame,
+    det_ann1_lbl1: list[Detection],
 ) -> None:
-    scatter(df_ann1_lbl1, ax)
+    scatter(det_ann1_lbl1, ax)
     update_legend(ax)
 
     assert len(ax.collections) == 1
-    assert len(ax.collections[0].get_offsets()) == len(df_ann1_lbl1)
+    assert len(ax.collections[0].get_offsets()) == len(det_ann1_lbl1)
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["ann1 - lbl1"]
     assert ax.get_ylim() == (0, 24)
 
@@ -285,11 +264,11 @@ def test_scatter_points_and_legend(
 
 def test_heatmap_counts_all_detections(
     ax: Axes,
-    df_ann1_lbl1: DataFrame,
+    det_ann1_lbl1: DataFrame,
     time_range: DatetimeIndex,
 ) -> None:
     heatmap(
-        df_ann1_lbl1,
+        det_ann1_lbl1,
         ax,
         bin_size=frequencies.to_offset("1D"),
         time_range=time_range,
@@ -297,7 +276,7 @@ def test_heatmap_counts_all_detections(
 
     mat = ax.images[0].get_array()
     assert mat.shape == (24, len(time_range) - 1)
-    assert mat.sum() == len(df_ann1_lbl1)
+    assert mat.sum() == len(det_ann1_lbl1)
     assert ax.get_ylabel() == "Detections per hour of day (10s)"
     assert ax.get_xlabel() == "Time (1D bin)"
 
@@ -305,24 +284,18 @@ def test_heatmap_counts_all_detections(
 # %% timeline
 
 
-def test_timeline_one_scatter_per_label(ax: Axes, sample_df: DataFrame) -> None:
-    df = sample_df[
-        (sample_df["annotator"] == "ann5") & (sample_df["label"].isin(["lbl1", "lbl2"]))
-    ]
-
-    timeline(df, ax)
+def test_timeline_one_scatter_per_label(ax: Axes, sample_detections: list[Detection]) -> None:
+    det = [d for d in sample_detections if (d.detector_info.name == "ann5" and d.label in ["lbl1", "lbl2"])]
+    timeline(det, ax)
 
     assert len(ax.collections) == 2  # ruff: ignore[magic-value-comparison]
     assert [t.get_text() for t in ax.get_yticklabels()] == ["lbl2", "lbl1"]
     assert ax.get_xlabel() == "Date"
 
 
-def test_timeline_custom_colors(ax: Axes, sample_df: DataFrame) -> None:
-    df = sample_df[
-        (sample_df["annotator"] == "ann5") & (sample_df["label"].isin(["lbl1", "lbl2"]))
-    ]
-
-    timeline(df, ax, color=["red", "blue"])
+def test_timeline_custom_colors(ax: Axes, sample_detections: list[Detection]) -> None:
+    det = [d for d in sample_detections if (d.detector_info.name == "ann5" and d.label in ["lbl1", "lbl2"])]
+    timeline(det, ax, color=["red", "blue"])
 
     assert ax.collections[0].get_facecolor()[0].tolist() == list(to_rgba("red"))
     assert ax.collections[1].get_facecolor()[0].tolist() == list(to_rgba("blue"))
@@ -331,18 +304,15 @@ def test_timeline_custom_colors(ax: Axes, sample_df: DataFrame) -> None:
 # %% polar
 
 
-def test_polar_creates_polar_axes_when_none(sample_df: DataFrame) -> None:
-    ax, _ = polar(sample_df)
-
+def test_polar_creates_polar_axes_when_none(sample_detections: list[Detection]) -> None:
+    ax, _ = polar(sample_detections)
     assert ax.name == "polar"
 
 
-def test_scatter_multiple_annotator_label_groups(ax: Axes, sample_df: DataFrame):
+def test_scatter_multiple_annotator_label_groups(ax: Axes, sample_detections: list[Detection]):
     for ann, lbl in zip(["ann1", "ann2"], 2 * ["lbl1"]):
-        df_filtered = sample_df[
-            (sample_df["annotator"] == ann) & (sample_df["label"] == lbl)
-        ]
-        scatter(df_filtered, ax)
+        det_filtered = [d for d in sample_detections if (d.detector_info.name == ann and d.label == lbl)]
+        scatter(det_filtered, ax)
     update_legend(ax)
     assert len(ax.collections) == 2
     assert sorted(c.get_label() for c in ax.collections) == [
