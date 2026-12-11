@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import NamedTuple, TypedDict
 
+from osekit.core.detection import Detection
 from pandas import DataFrame, DatetimeIndex, Series, Timestamp
 
 from disclose.dataclass.recording_effort import RecordingEffort
@@ -10,7 +11,7 @@ from disclose.utils.core import get_count
 from disclose.utils.filtering import (
     get_annotators,
     get_labels,
-    get_max_time,
+    get_max_duration,
     intersection_or_union,
 )
 
@@ -98,7 +99,7 @@ def _compute_confusion_matrix(timestamps: dict[str, list[Timestamp]]) -> dict[st
 
 
 def _prepare_annotator_vectors(
-    df: DataFrame,
+    detections: list[Detection],
     df_count: DataFrame,
     ref: tuple[str, str],
 ) -> tuple[Series, Series, tuple[str, str], tuple[str, str]]:
@@ -106,8 +107,8 @@ def _prepare_annotator_vectors(
 
     Parameters
     ----------
-    df: DataFrame
-        APLOSE formatted detection DataFrame
+    detections: list[Detection]
+        ``Detection`` list.
     df_count: DataFrame
         Detection counts per timebin, indexed by "{label}-{annotator}" columns
     ref: tuple[str, str]
@@ -125,17 +126,17 @@ def _prepare_annotator_vectors(
         (annotator2, label2)
 
     """
-    annotators = get_annotators(df)
+    annotators = get_annotators(detections)
     annotators = [annotators] if isinstance(annotators, str) else annotators
     if len(annotators) != 2:  # ruff: ignore[magic-value-comparison]
         msg = f"Two annotators needed, DataFrame contains {len(annotators)} annotators"
         raise ValueError(msg)
 
-    labels = get_labels(df)
+    labels = get_labels(detections)
 
     annotator1, label1 = ref
-    detections1 = df[(df["annotator"] == annotator1) & (df["label"] == label1)]
-    if detections1.empty:
+    detections1 = [d for d in detections if (d.detector_info.name == annotator1 and d.label == label1)]
+    if not detections1:
         msg = f"No detection found for {annotator1}/{label1}"
         raise ValueError(msg)
     vec1 = df_count[f"{label1}-{annotator1}"]
@@ -181,7 +182,7 @@ def get_detection_timestamps(
         false_negative, true_negative, error
 
     """
-    timebin = get_max_time(df)
+    timebin = get_max_duration(df)
     df_count = get_count(df, timebin, time, effort)
 
     vec1, vec2, _, _ = _prepare_annotator_vectors(df, df_count, ref)
@@ -239,7 +240,7 @@ def _log_detection_results(
     selection1: tuple[str, str],
     selection2: tuple[str, str],
     matrix: dict,
-    df: DataFrame,
+    detections: list[Detection],
     effort: RecordingEffort | None = None,
 ) -> None:
     """Log detection performance results."""
@@ -260,14 +261,14 @@ def _log_detection_results(
         f"{'Precision:':<25}{precision:>25.2f}\n"
         f"{'Recall:':<25}{recall:>25.2f}\n"
         f"{'F-score:':<25}{f_score:>25.2f}\n\n"
-        f"{'Union:':<25}{len(intersection_or_union(df, 'union', effort)):>25.0f}\n"
-        f"{'Intersection:':<25}{len(intersection_or_union(df, 'intersection', effort)):>25.0f}\n"
+        f"{'Union:':<25}{len(intersection_or_union(detections, 'union', effort)):>25.0f}\n"
+        f"{'Intersection:':<25}{len(intersection_or_union(detections, 'intersection', effort)):>25.0f}\n"
     )
     logging.info(msg_result)
 
 
 def detection_perf(
-    df: DataFrame,
+    detections: list[Detection],
     *,
     ref: tuple[str, str],
     time: DatetimeIndex | None = None,
@@ -280,8 +281,8 @@ def detection_perf(
 
     Parameters
     ----------
-    df: DataFrame
-        APLOSE formatted detection DataFrame
+    detections: list[Detection]
+        ``Detection`` list to analyze.
     ref: tuple[str, str]
         Tuple of annotator/detector pairs.
     time: DatetimeIndex
@@ -301,10 +302,10 @@ def detection_perf(
         true positive, false positive, true negative, false negative, error
 
     """
-    timebin = get_max_time(df)
-    df_count = get_count(df, timebin, time, effort)
+    timebin = get_max_duration(detections)
+    df_count = get_count(detections, timebin, time, effort)
 
-    vec1, vec2, selection1, selection2 = _prepare_annotator_vectors(df, df_count, ref)
+    vec1, vec2, selection1, selection2 = _prepare_annotator_vectors(detections, df_count, ref)
 
     classification = _get_classification_timestamps(vec1, vec2)
     confusion_matrix = _compute_confusion_matrix(classification)
@@ -314,7 +315,7 @@ def detection_perf(
         selection1=selection1,
         selection2=selection2,
         matrix=confusion_matrix,
-        df=df,
+        detections=detections,
         effort=effort,
     )
 

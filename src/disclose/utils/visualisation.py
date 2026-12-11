@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from itertools import cycle, islice
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,7 @@ from matplotlib import dates as mdates
 from matplotlib.dates import num2date
 from matplotlib.patches import Patch
 from numpy import ceil, polyfit
+from osekit.core.detection import Detection
 from pandas import (
     DataFrame,
     DatetimeIndex,
@@ -25,7 +27,6 @@ from pandas.tseries import frequencies
 from scipy.stats import pearsonr
 
 from disclose.utils.core import (
-    get_labels_and_annotators,
     get_sun_times,
     get_time_range_and_bin_size,
     round_begin_end_timestamps,
@@ -34,7 +35,7 @@ from disclose.utils.core import (
 from disclose.utils.filtering import (
     filter_by_annotator,
     get_labels,
-    get_max_time,
+    get_max_duration, get_annotators,
 )
 
 if TYPE_CHECKING:
@@ -109,7 +110,7 @@ def arc(ax: Axes, h0: float, h1: float, color: str, thickness: float = 0.025) ->
 
 
 def polar(
-    df: DataFrame,
+    detections: list[Detection],
     ax: Axes | None = None,
     **kwargs: Any,
 ) -> tuple[Axes, Series]:
@@ -117,8 +118,8 @@ def polar(
 
     Parameters
     ----------
-    df: Dataframe
-        Detections, with `start_datetime` and `end_datetime` columns.
+    detections: list[Detection]
+        Detections to plot.
     ax: Axes
         Polar axes to draw on. A square figure is created if None.
     **kwargs
@@ -139,10 +140,10 @@ def polar(
     kwargs.setdefault("alpha", 1)
     kwargs.setdefault("zorder", 3)
 
-    label = get_labels(df)
-    bin_size = get_max_time(df)
-    start = df["start_datetime"]
-    day, hour = start.dt.date, start.dt.hour
+    label = get_labels(detections)
+    bin_size = get_max_duration(detections)
+    day = [d.begin.date() for d in detections]
+    hour = [d.begin.hour for d in detections]
 
     # Detections per day and hour, with empty days and hours filled with zeros
     all_days = date_range(min(day), max(day), freq="D").date
@@ -175,20 +176,23 @@ def polar(
 
 
 def _prepare_timeline_plot(
-    df: DataFrame,
+    detections: list[Detection],
     ax: Axes,
 ) -> None:
     """Plot daily detection patterns for a given annotator and label.
 
     Parameters
     ----------
-    df: DataFrame
+    detections: list[Detection]
         data to plot
     ax : plt.Axes
         The matplotlib axis to draw on.
 
     """
-    labels, annotators = get_labels_and_annotators(df)
+    labels = get_labels(detections)
+    labels = [labels] if isinstance(labels, str) else labels
+    annotators = get_annotators(detections)
+    annotators = [annotators] if isinstance(annotators, str) else annotators
 
     ax.set_ylim(0, 24)
     ax.set_yticks(range(0, 25, 2))
@@ -197,7 +201,7 @@ def _prepare_timeline_plot(
 
 
 def scatter(
-    df: DataFrame,
+    detections: list[Detection],
     ax: Axes,
     **kwargs: Any,
 ) -> None:
@@ -205,27 +209,30 @@ def scatter(
 
     Parameters
     ----------
-    df: DataFrame
+    detections: list[Detection]
         data to plot
     ax : plt.Axes
         The matplotlib axis to draw on.
     **kwargs: Additional keyword forwarder to matplotlib scatter.
 
     """
-    label, annotator = get_labels_and_annotators(df)
+    label = get_labels(detections)
+    label = [label] if isinstance(label, str) else label
+    annotator = get_annotators(detections)
+    annotator = [annotator] if isinstance(annotator, str) else annotator
 
     _prepare_timeline_plot(
-        df=df,
+        detections=detections,
         ax=ax,
     )
 
     detect_time_dec = [
-        ts.hour + ts.minute / 60 + ts.second / 3600 for ts in df["start_datetime"]
+        ts.begin.hour + ts.begin.minute / 60 + ts.begin.second / 3600 for ts in detections
     ]
 
     kwargs.setdefault("marker", "x")
     ax.scatter(
-        df["start_datetime"],
+        [d.begin for d in detections],
         detect_time_dec,
         label=f"{annotator[0]} - {label[0]}",
         **kwargs,
@@ -233,7 +240,7 @@ def scatter(
 
 
 def heatmap(
-    df: DataFrame,
+    detections: list[Detection],
     ax: Axes,
     bin_size: Timedelta | BaseOffset,
     time_range: DatetimeIndex,
@@ -242,7 +249,7 @@ def heatmap(
 
     Parameters
     ----------
-    df: DataFrame
+    detections: list[Detection]
         data to plot
     ax : plt.Axes
         The matplotlib axis to draw on.
@@ -253,7 +260,7 @@ def heatmap(
         The time range of the heatmap.
 
     """
-    datetime_list = list(df["start_datetime"])
+    datetime_list = [d.begin for d in detections]
 
     _, bin_size_dt = get_time_range_and_bin_size(datetime_list, bin_size)
     if bin_size_dt < Timedelta("1D"):
@@ -267,11 +274,11 @@ def heatmap(
     cell_bins = date_range(begin, end, freq=bin_size)
 
     _prepare_timeline_plot(
-        df=df,
+        detections=detections,
         ax=ax,
     )
 
-    freq = frequencies.to_offset(get_max_time(df))
+    freq = frequencies.to_offset(get_max_duration(detections))
 
     # Fine bins (for counting detection)
     fine_bins = date_range(begin, end, freq=freq)
@@ -308,15 +315,13 @@ def heatmap(
     ax.set_xlabel(f"Time ({bin_size_str} bin)")
 
 
-def overview(df: DataFrame, annotator: str | list[str]) -> DataFrame:
+def overview(detections: list[Detection]) -> DataFrame:
     """Return detection counts by label and annotator as a pivot table.
 
     Parameters
     ----------
-    df: DataFrame
-        The Dataframe to analyze.
-    annotator: str | list[str] | None
-        Annotator or annotators to include.
+    detections: list[Detection]
+        The ``Detection`` to analyze.
 
     Returns
     -------
@@ -324,15 +329,12 @@ def overview(df: DataFrame, annotator: str | list[str]) -> DataFrame:
         Counts indexed by label and with one column per annotator.
 
     """
-    df = filter_by_annotator(df, annotator)
+    df = DataFrame([{
+        "annotator": d.detector_info.name,
+        "label": d.label,
+    } for d in detections])
 
-    return df.pivot_table(
-        index="label",
-        columns="annotator",
-        values="start_datetime",
-        aggfunc="count",
-        fill_value=0,
-    )
+    return df.groupby(["label", "annotator"]).size().unstack(fill_value=0)
 
 
 def plot_annotator_agreement(
@@ -419,7 +421,7 @@ def plot_annotator_agreement(
 
 
 def timeline(
-    df: DataFrame,
+    detections: list[Detection],
     ax: Axes,
     **kwargs: list[str],
 ) -> Axes:
@@ -427,8 +429,8 @@ def timeline(
 
     Parameters
     ----------
-    df: DataFrame
-        APLOSE DataFrame
+    detections: list[Detection]
+        APLOSE ``Detection`` list.
     ax : Axes
         Matplotlib axes object on which detections are plotted.
     **kwargs
@@ -439,15 +441,23 @@ def timeline(
     color = kwargs.get("color")
     lat, _ = kwargs.get("coordinates") or (None, None)
 
-    labels, _ = get_labels_and_annotators(df)
+    labels = get_labels(detections)
+    labels = [labels] if isinstance(labels, str) else labels
+    annotators = get_annotators(detections)
+    annotators = [annotators] if isinstance(annotators, str) else annotators
 
     color = color or [c for _, c in zip(range(len(labels)), cycle(default_colors))]
 
-    for i, label in enumerate(labels):
-        time_det = df[(df["label"] == label)]["start_datetime"].to_list()
-        l_data = len(time_det)
-        x = np.ones((l_data, 1), int) * i
-        ax.scatter(time_det, x, color=color[i])
+    for annotator in annotators:
+        for i, label in enumerate(labels):
+            time_det = [d.begin for d in detections if (d.label == label and d.detector_info.name == annotator)]
+
+            if not time_det:
+                continue
+
+            l_data = len(time_det)
+            x = np.ones((l_data, 1), int) * i
+            ax.scatter(time_det, x, color=color[i])
 
     ax.grid(color="k", linestyle="-", linewidth=0.2)
     ax.set_yticks(np.arange(0, len(labels), 1))

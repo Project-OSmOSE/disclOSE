@@ -3,7 +3,9 @@ import matplotlib.dates as mdates
 import pytest
 from matplotlib import pyplot as plt
 from numpy import arange, array, linspace
+from osekit.core.detection import Detection
 
+from conftest import sample_detections
 from disclose.utils.glider import (
     compute_acoustic_diversity,
     export_gpx,
@@ -61,14 +63,14 @@ def test_get_position_from_timestamp(nav_df: DataFrame) -> None:
 
 
 def test_plot_detections_with_nav_data(
-    df_detections: DataFrame,
+    sample_detections: list[Detection],
     nav_df: DataFrame,
 ) -> None:
     plot_detections_with_nav_data(
-        df=df_detections,
+        detections=sample_detections,
         nav=nav_df,
         criterion="Depth",
-        ticks=Timedelta(seconds=3600),
+        ticks=Timedelta("1h"),
     )
 
 
@@ -111,11 +113,11 @@ def test_plot_nav_state(nav_df: DataFrame) -> None:
 
 
 def test_compute_acoustic_diversity(
-    df_detections: DataFrame,
+    sample_detections: list[Detection],
     nav_df: DataFrame,
 ) -> None:
     time_vector = list(nav_df["Timestamp"])
-    result = compute_acoustic_diversity(df_detections, nav_df, time_vector)
+    result = compute_acoustic_diversity(sample_detections, nav_df, time_vector)
     assert isinstance(result, DataFrame)
     assert "Acoustic Diversity" in result.columns
     assert result["Acoustic Diversity"].tolist() == [1, 1, 1, 0, 0]

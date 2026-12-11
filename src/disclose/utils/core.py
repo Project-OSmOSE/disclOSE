@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import astral
 from astral.sun import sunrise, sunset
 from matplotlib.axes import Axes
+from osekit.core.detection import Detection
 from pandas import (
     DataFrame,
     DatetimeIndex,
@@ -29,10 +30,10 @@ if TYPE_CHECKING:
     import matplotlib.pyplot as plt
 
 
-def build_time_vector(df: DataFrame, bin_size: Timedelta) -> DatetimeIndex:
+def build_time_vector(detections: list[Detection], bin_size: Timedelta) -> DatetimeIndex:
     """Build a time vector from a DataFrame and a frequency."""
-    t1 = min(df["start_datetime"]).floor(bin_size)
-    t2 = max(df["end_datetime"]).ceil(bin_size)
+    t1 = min(d.begin for d in detections).floor(bin_size)
+    t2 = max(d.end for d in detections).ceil(bin_size)
     return date_range(start=t1, end=t2, freq=bin_size)
 
 
@@ -309,7 +310,7 @@ def add_recording_period(
 
 
 def get_count(
-    df: DataFrame,
+    detections: list[Detection],
     bin_size: Timedelta | BaseOffset,
     time: DatetimeIndex | None = None,
     effort: Any | None = None,
@@ -321,8 +322,8 @@ def get_count(
 
     Parameters
     ----------
-    df : DataFrame
-        APLOSE-formatted DataFrame.
+    detections : list[Detection]
+        ``Detection`` list
     bin_size : Timedelta | offsets
         Width or frequency of bins.
     time: DatetimeIndex
@@ -343,8 +344,8 @@ def get_count(
         If ``df`` is empty or the supplied recording effort contains no active bins.
 
     """
-    if df.empty:
-        msg = "`df` contains no data"
+    if not detections:
+        msg = "`Detection` list contains no data"
         raise ValueError(msg)
 
     if effort is not None:
@@ -361,19 +362,19 @@ def get_count(
         bins = DatetimeIndex(sorted(set(active_starts) | set(active_ends)))
 
         # Restrict events to the active window span (cheap pre-filter)
-        df = df[
-            (df["start_datetime"] >= active_starts.min())
-            & (df["start_datetime"] < active_ends.max())
-        ]
+        detections = [d for d in detections if (d.begin >= active_starts.min() and d.begin < active_ends.max())]
     else:
-        datetime_list = list(df["start_datetime"]) if time is None else time.to_list()
+        datetime_list = [d.begin for d in detections] if time is None else time.to_list()
+
         bins, bin_size = get_time_range_and_bin_size(datetime_list, bin_size)
         active_starts = bins[:-1]
 
-    labels, annotators = get_labels_and_annotators(df)
+    labels = [d.label for d in detections]
+    annotators = [d.detector_info.name for d in detections]
 
     series_list = [
-        df[(df["label"] == label) & (df["annotator"] == annotator)]["start_datetime"]
+        [d.begin for d in detections
+         if d.label == label and d.detector_info.name == annotator]
         for label, annotator in zip(labels, annotators, strict=False)
     ]
 
@@ -382,28 +383,6 @@ def get_count(
         binned = cut(series, bins=bins, right=False)
         counts_df[f"{labels[i]}-{annotators[i]}"] = binned.value_counts().sort_index()
     return counts_df
-
-
-def get_labels_and_annotators(df: DataFrame) -> tuple[list, list]:
-    """Extract and align labels and annotators from an APLOSE DataFrame.
-
-    Parameters
-    ----------
-    df : DataFrame
-        The APLOSE-formatted DataFrame.
-
-    Returns
-    -------
-    tuple[list, list]
-        A tuple containing the labels and annotators lists.
-
-    """
-    if df.empty:
-        msg = "`df` contains no data"
-        raise ValueError(msg)
-
-    unique_pairs = df[["annotator", "label"]].drop_duplicates()
-    return unique_pairs["label"].to_list(), unique_pairs["annotator"].to_list()
 
 
 def localize_timestamps(timestamps: list[Timestamp], tz: tzinfo) -> list[Timestamp]:

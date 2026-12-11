@@ -9,11 +9,14 @@ import gpxpy
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
+from osekit.core.detection import Detection
 from pandas import DataFrame, Timedelta, Timestamp, concat, read_csv, to_datetime
 from tqdm import tqdm
 
 from disclose.dataclass.trajectory import Trajectory
 from disclose.instrument.glider import NAV_STATE
+from disclose.utils.filtering import drop_duplicates
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,21 +81,24 @@ def get_position_from_timestamp(
 
 
 def plot_detections_with_nav_data(
-    df: DataFrame,
+    detections: list[Detection],
     nav: DataFrame,
     criterion: str,
     ticks: Timedelta,
+    ax: Axes | None = None,
     datetime_format: str = "%d/%m/%y",
 ) -> None:
     """Plot detections of all detection types according to a navigation data criterion.
 
     Parameters
     ----------
-    df: DataFrame
-        APLOSE formatted detection file
+    detections: list[Detection]
+        ``Detection`` list
     nav: DataFrame
         Navigation data comprising criteria (latitude, longitude, depth...)
         and associated datetimes
+    ax: Axes | None
+        Matplotlib Axes instance.
     criterion: str
         User-selected navigation parameter from nav (latitude, longitude, depth...)
     ticks: Timedelta
@@ -101,24 +107,27 @@ def plot_detections_with_nav_data(
         Date format string for x-axis tick labels (e.g., "%b", "%Y-%m-%d %H:%M").
 
     """
-    fig, ax = plt.subplots()
-    labels = df["label"].unique()
+    if not ax:
+        _, ax = plt.subplots()
+
+    labels = {d.label for d in detections}
 
     for lbl in labels:
-        df_1label = df[(df["label"] == lbl)]
+        filtered_detections = [d for d in detections if d.label == lbl]
 
         glider_timestamps_numeric = [int(ts.timestamp()) for ts in nav["Timestamp"]]
         detections_timestamps_numeric = [
-            int(ts.timestamp()) for ts in df_1label["start_datetime"]
+            int(d.begin.timestamp()) for d in filtered_detections
         ]
+
         matching_depths = np.interp(
             detections_timestamps_numeric,
             glider_timestamps_numeric,
             nav[criterion].astype("float"),
         )
 
-        plt.scatter(
-            df_1label["start_datetime"],
+        ax.scatter(
+            [d.begin for d in filtered_detections],
             matching_depths,
             label=lbl,
             zorder=2,
@@ -127,7 +136,7 @@ def plot_detections_with_nav_data(
 
     ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1))
 
-    plt.plot(
+    ax.plot(
         nav["Timestamp"],
         nav[criterion],
         label=criterion,
@@ -285,16 +294,17 @@ def plot_nav_state(df: DataFrame, npz: NpzFile) -> None:
 
 
 def compute_acoustic_diversity(
-    df: DataFrame,
+    detections: list[Detection],
     nav: DataFrame,
     time_vector: list[Timestamp],
+    ax: Axes | None = None,
 ) -> DataFrame:
     """Count distinct labels near each timestamp and attach interpolated positions.
 
     Parameters
     ----------
-    df: DataFrame
-        APLOSE formatted result file
+    detections: list[Detection]
+        ``Detection`` list
     nav: DataFrame
         Navigation data comprising positions and associated timestamps
     time_vector: list[Timestamp]
@@ -332,10 +342,10 @@ def compute_acoustic_diversity(
     )
 
     # delete duplicate detection in case several users annotated the same segment
-    det = df.drop_duplicates(subset=["label", "start_datetime"])
+    detections = drop_duplicates(detections, ["label", "begin"])
 
     # unix time of detections
-    time_det_unix = [ts.timestamp() for ts in det["start_datetime"]]
+    time_det_unix = [ts.begin.timestamp() for ts in detections]
 
     acoustic_diversity = np.zeros(len(time_vector), dtype=int)
     for i, ts in enumerate(time_vector):

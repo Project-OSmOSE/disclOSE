@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import pytest
+from osekit.core.detection import Detection
 from pandas import DataFrame, Series, Timedelta, Timestamp, date_range
 
 from disclose.utils.core import get_count
@@ -107,11 +108,9 @@ def test_compute_confusion_matrix_raises_when_recall_impossible():
 # %% _prepare_annotator_vectors
 
 
-def test_prepare_annotator_vectors(sample_df: DataFrame):
-    sample_df_2_ann = sample_df[
-        (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
-    ]
-    df_count = get_count(df=sample_df_2_ann, bin_size=Timedelta("10min"))
+def test_prepare_annotator_vectors(sample_detections: list[Detection]):
+    sample_df_2_ann = [d for d in sample_detections if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")]
+    df_count = get_count(detections=sample_df_2_ann, bin_size=Timedelta("10min"))
 
     anns = get_annotators(sample_df_2_ann)
     lbl = get_labels(sample_df_2_ann)
@@ -128,9 +127,9 @@ def test_prepare_annotator_vectors(sample_df: DataFrame):
     assert all(vec2 == df_count["lbl1-ann2"])
 
 
-def test_prepare_annotator_vectors_requires_two_annotators(sample_df: DataFrame):
-    sample_df_1_ann = sample_df[sample_df["annotator"] == "ann1"]
-    df_count = get_count(df=sample_df_1_ann, bin_size=Timedelta("10min"))
+def test_prepare_annotator_vectors_requires_two_annotators(sample_detections: list[Detection]):
+    sample_df_1_ann = [d for d in sample_detections if d.detector_info.name == "ann1" ]
+    df_count = get_count(detections=sample_df_1_ann, bin_size=Timedelta("10min"))
 
     with pytest.raises(
         ValueError,
@@ -143,9 +142,9 @@ def test_prepare_annotator_vectors_requires_two_annotators(sample_df: DataFrame)
         )
 
 
-def test_prepare_annotator_vectors_reference_not_found(sample_df: DataFrame):
-    sample_df_2_ann = sample_df[sample_df["annotator"].isin(["ann1", "ann2"])]
-    df_count = get_count(df=sample_df_2_ann, bin_size=Timedelta("10min"))
+def test_prepare_annotator_vectors_reference_not_found(sample_detections: list[Detection]):
+    sample_df_2_ann = [d for d in sample_detections if d.detector_info.name in ["ann1", "ann2"]]
+    df_count = get_count(detections=sample_df_2_ann, bin_size=Timedelta("10min"))
 
     with pytest.raises(
         ValueError,
@@ -161,10 +160,8 @@ def test_prepare_annotator_vectors_reference_not_found(sample_df: DataFrame):
 # %% get_detection_timestamps
 
 
-def test_get_detection_timestamps(sample_df: DataFrame):
-    sample_df_2_ann = sample_df[
-        (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
-    ]
+def test_get_detection_timestamps(sample_detections: list[Detection]):
+    sample_df_2_ann = [d for d in sample_detections if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")]
 
     timestamps = get_detection_timestamps(
         sample_df_2_ann,
@@ -251,12 +248,8 @@ def test_compute_scores():
 # %% _log_detection_results
 
 
-def test_log_detection_results(sample_df: DataFrame):
-    df = sample_df[
-        sample_df["annotator"].isin(["ann1", "ann2"])
-        & (sample_df["label"] == "lbl1")
-        & (sample_df["type"] == "WEAK")
-    ]
+def test_log_detection_results(sample_detections: list[Detection]):
+    det = [d for d in sample_detections if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1" and d.type == "WEAK")]
     matrix = {
         "true_positive": 8,
         "false_positive": 2,
@@ -270,7 +263,7 @@ def test_log_detection_results(sample_df: DataFrame):
             selection1=("ann1", "lbl1"),
             selection2=("ann2", "lbl1"),
             matrix=matrix,
-            df=df,
+            detections=det,
         )
 
     log = mock_info.call_args[0][0]
@@ -298,13 +291,11 @@ def test_log_detection_results(sample_df: DataFrame):
 # %% detection_perf
 
 
-def test_detection_perf(sample_df: DataFrame):
-    sample_df_2_ann = sample_df[
-        (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
-    ]
+def test_detection_perf(sample_detections: list[Detection]):
+    sample_det_2_ann = [d for d in sample_detections if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")]
 
     score, confusion_matrix, classification = detection_perf(
-        sample_df_2_ann,
+        sample_det_2_ann,
         ref=("ann1", "lbl1"),
     )
 

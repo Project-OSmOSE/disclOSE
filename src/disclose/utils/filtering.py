@@ -5,11 +5,13 @@ from __future__ import annotations
 import bisect
 import csv
 import datetime
+from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytz
 from osekit.config import TIMESTAMP_FORMAT_AUDIO_FILE
+from osekit.core.detection import Detection, DetectionMetaData, FrequencyBounds, DetectorInfo
 from osekit.utils.timestamp import strftime_osmose_format, strptime_from_text
 from pandas import (
     DataFrame,
@@ -59,203 +61,134 @@ def find_delimiter(file: Path) -> str:
         raise ValueError(msg) from e
 
 
-def filter_strong_detection(
-    df: DataFrame,
-) -> DataFrame:
-    """Keep only ``WEAK`` detections, excluding other detection types.
-
-    The input must have a ``type`` column; legacy ``is_box`` values are
-    normalized by :func:`read_dataframe` before this helper is called.
-
-    Parameters
-    ----------
-    df : DataFrame
-        APLOSE-formatted DataFrame with a ``type`` column.
-
-    Returns
-    -------
-    DataFrame
-        Filtered DataFrame containing only weak detections.
-
-    Raises
-    ------
-    ValueError
-        If the ``type`` column is missing.
-
-    """
-    if "type" in df.columns:
-        df = df[df["type"] == "WEAK"]
+def filter_by_type(
+    detections: list[Detection],
+    type: str | None = None,
+) -> list[Detection]:
+    """Return detections filtered based on specified type."""
+    if not type:
+        return detections
+    elif type in {"WEAK", "BOX"}:
+        return [d for d in detections if d.type == type]
     else:
-        msg = "Could not determine label type."
+        msg = f"Unsupported type '{type}'"
         raise ValueError(msg)
-    return df
 
 
 def filter_by_time(
-    df: DataFrame,
+    detections: list[Detection],
     begin: Timestamp | None,
     end: Timestamp | None,
-) -> DataFrame:
-    """Filter detections by time range.
-
-    Parameters
-    ----------
-    df : DataFrame
-        APLOSE DataFrame containing 'start_datetime' and 'end_datetime' columns.
-    begin : Timestamp, optional
-        Start of time range (inclusive). If None, no lower bound is applied.
-    end : Timestamp, optional
-        End of time range (inclusive). If None, no upper bound is applied.
-
-    Returns
-    -------
-    DataFrame
-        Filtered DataFrame containing only detections fully contained in the
-        specified time range.
-
-    """
+) -> list[Detection]:
+    """Return detections within provided time range."""
     if begin is not None:
-        df = df[df["start_datetime"] >= begin]
+        detections = [d for d in detections if d.begin >= begin]
 
     if end is not None:
-        df = df[df["end_datetime"] <= end]
+        detections = [d for d in detections if d.begin <= end]
 
-    return df
+    return detections
+
+
+def filter_by_freq(
+    detections: list[Detection],
+    f_min: int | None,
+    f_max: int | None,
+) -> list[Detection]:
+    """Return detections within provided frequency range."""
+
+    if f_min is not None:
+        detections = [d for d in detections if d.frequency_bounds.min >= f_min]
+
+    if f_max is not None:
+        detections = [d for d in detections if d.frequency_bounds.max <= f_max]
+
+    return detections
 
 
 def filter_by_annotator(
-    df: DataFrame,
+    detections: list[Detection],
     annotator: str | list[str] | None,
-) -> DataFrame:
-    """Filter a DataFrame based on annotator selection.
-
-    Parameters
-    ----------
-    df : DataFrame
-        APLOSE-formatted DataFrame containing an 'annotator' column.
-    annotator : str or list of str
-        Single annotator name or list of annotator names to filter by.
-
-    Returns
-    -------
-    DataFrame
-        Filtered DataFrame containing only detections from the specified annotator(s).
-
-    """
+) -> list[Detection]:
+    """Return detections based on annotator selection."""
     if annotator is None:
-        return df
+        return detections
 
-    list_annotators = get_annotators(df)
+    list_annotators = get_annotators(detections)
 
     if isinstance(annotator, str):
         ensure_in_list(annotator, list_annotators, "annotator")
-        return df[df["annotator"] == annotator]
+        return [d for d in detections if d.detector_info.name == annotator]
 
     invalid = [a for a in annotator if a not in list_annotators]
     ensure_no_invalid(invalid, "annotators")
 
-    return df.loc[df["annotator"].isin(annotator)]
+    return [d for d in detections if d.detector_info.name in annotator]
 
 
 def filter_by_label(
-    df: DataFrame,
+    detections: list[Detection],
     label: str | list[str] | None,
-) -> DataFrame:
-    """Filter a DataFrame based on label selection.
+) -> list[Detection]:
+    """Return detections based on label selection."""
 
-    Parameters
-    ----------
-    df : DataFrame
-        APLOSE-formatted DataFrame containing an 'label' column.
-    label : str or list of str
-        Single label or list of labels to filter by.
-
-    Returns
-    -------
-    DataFrame
-        Filtered DataFrame containing only detections with the specified label(s).
-
-    """
     if label is None:
-        return df
+        return detections
 
-    list_labels = get_labels(df)
+    list_labels = get_labels(detections)
 
     if isinstance(label, str):
         ensure_in_list(label, list_labels, "label")
-        return df[df["label"] == label]
+        return [d for d in detections if d.label == label]
 
     invalid = [lbl for lbl in label if lbl not in list_labels]
     ensure_no_invalid(invalid, "labels")
 
-    return df.loc[df["label"].isin(label)]
+    return [d for d in detections if d.label in label]
 
 
-def filter_by_freq(
-    df: DataFrame,
-    f_min: int | None,
-    f_max: int | None,
-) -> DataFrame:
-    """Filter a DataFrame based on frequency selection.
-
-    Parameters
-    ----------
-    df : DataFrame
-        APLOSE DataFrame containing ``min_frequency`` and ``max_frequency`` columns.
-    f_min : float, optional
-        Minimum frequency in Hz (inclusive). If None, no lower bound is applied.
-    f_max : float, optional
-        Maximum frequency in Hz (inclusive). If None, no upper bound is applied.
-
-    Returns
-    -------
-    DataFrame
-        Filtered DataFrame with detections whose full frequency bounds lie within
-        the specified range.
-
-    """
-    if f_min is not None:
-        df = df[df["min_frequency"] >= f_min]
-        if df.empty:
-            msg = f"No detection found above {f_min}Hz."
-            raise ValueError(msg)
-
-    if f_max is not None:
-        df = df[df["max_frequency"] <= f_max]
-        if df.empty:
-            msg = f"No detection found below {f_max}Hz."
-            raise ValueError(msg)
-    return df
-
-
-def filter_by_confidence(df: DataFrame, confidence: float | None) -> DataFrame:
-    """Filter detections by confidence.
+def filter_by_confidence(
+    detections: list[Detection],
+    confidence: float | None,
+) -> list[Detection]:
+    """Return detections whose normalized confidence is at least ``confidence``.
 
     Parameters
     ----------
-    df : DataFrame
-        APLOSE-formatted DataFrame containing a 'confidence' column.
+    detections : list[Detection]
+        Input detections.
     confidence : float | None
-        Minimum confidence threshold (inclusive). ``None`` or ``0`` leaves the
-        DataFrame unchanged; if the column is absent, it is also left unchanged.
+        Minimum normalized confidence threshold (inclusive, in [0, 1]).
+        ``None`` (or ``0``) disables filtering.
 
     Returns
     -------
-    DataFrame
-        Filtered DataFrame containing only detections with confidence >= min_confidence.
-
+    list[Detection]
+        Detections with ``confidence_indicator.level / maximum_level >= confidence``.
+        Returns a shallow copy of the input when filtering is disabled.
     """
-    if not confidence:
-        return df
+    if confidence is None or confidence == 0:
+        return list(detections)
 
-    if not 0 <= confidence <= 1:
-        msg = f"confidence must be between 0 and 1, got {confidence}."
+    if not 0 < confidence <= 1:
+        msg = f"`confidence` must be between 0 and 1, got {confidence}."
         raise ValueError(msg)
 
-    if "confidence" not in df.columns:
-        return df
+    filtered: list[Detection] = []
+    for d in detections:
+        indicator = d.confidence_indicator
+        if indicator is None or not indicator.maximum_level:
+            continue
 
-    return df[df["confidence"] >= confidence]
+        conf = indicator.level / indicator.maximum_level
+        if not 0 <= conf <= 1:
+            msg = f"confidence must be between 0 and 1, got {conf}."
+            raise ValueError(msg)
+
+        if conf >= confidence:
+            filtered.append(d)
+
+    return filtered
 
 
 def drop_legacy_if_new_exists(df: DataFrame, legacy: str, new: str) -> DataFrame:
@@ -264,7 +197,7 @@ def drop_legacy_if_new_exists(df: DataFrame, legacy: str, new: str) -> DataFrame
     return df
 
 
-def read_dataframe(file: Path, rows: int | None = None) -> DataFrame:
+def update_legacy_dataframe(file: Path, rows: int | None = None) -> DataFrame:
     """Read and normalize an APLOSE CSV file.
 
     Legacy frequency, annotation, score, and box-type columns are renamed to
@@ -307,41 +240,54 @@ def read_dataframe(file: Path, rows: int | None = None) -> DataFrame:
     )
 
 
-def get_annotators(df: DataFrame) -> str | list[str]:
-    """Return the sorted annotator name(s), or ``None`` when ``df`` is empty."""
-    if df.empty:
+def drop_duplicates(
+    detections: list[Detection],
+    subset: str | list[str]
+) -> list[Detection]:
+    """Return unique ``Detection`` list based on provided subset(s)."""
+    subset = [subset] if isinstance(subset, str) else subset
+    key = lambda d: tuple(getattr(d, attr) for attr in subset)
+    unique: dict[tuple, Detection] = {}
+    for d in detections:
+        unique.setdefault(key(d), d)
+    return list(unique.values())
+
+
+def get_annotators(detections: list[Detection]) -> str | list[str]:
+    """Return the sorted annotator name(s)."""
+    if not detections:
         return None
-    annotators = sorted(set(df["annotator"]))
+    annotators = sorted(set([d.detector_info.name for d in detections]))
     return annotators if len(annotators) > 1 else annotators[0]
 
 
-def get_labels(df: DataFrame) -> str | list[str]:
-    """Return the sorted label name(s), or ``None`` when ``df`` is empty."""
-    if df.empty:
+def get_labels(detections: list[Detection]) -> str | list[str]:
+    """Return the sorted annotator name(s)."""
+    if not detections:
         return None
-    labels = sorted(set(df["label"]))
+    labels = sorted(set([d.label for d in detections]))
     return labels if len(labels) > 1 else labels[0]
 
 
-def get_max_freq(df: DataFrame) -> float:
-    """Return the maximum ``max_frequency`` value, or ``None`` for empty input."""
-    if df.empty:
+def get_max_freq(detections: list[Detection]) -> float | None:
+    """Return the maximum ``max_frequency`` value."""
+    if not detections:
         return None
-    return df["max_frequency"].max()
+    return max(d.frequency_bounds.max for d in detections)
 
 
-def get_max_time(df: DataFrame) -> Timedelta | None:
-    """Convert the largest ``end_time`` value (seconds) to a ``Timedelta``."""
-    if df.empty:
+def get_max_duration(detections: list[Detection]) -> Timedelta | None:
+    """Return the longest duration of ``detections``."""
+    if not detections:
         return None
-    return Timedelta(df["end_time"].max(), "s")
+    return max(d.duration for d in detections)
 
 
-def get_dataset(df: DataFrame) -> str | list[str] | None:
+def get_dataset(detections: list[Detection]) -> str | list[str] | None:
     """Return the sorted dataset name(s), or ``None`` when ``df`` is empty."""
-    if df.empty:
+    if not detections:
         return None
-    datasets = sorted(set(df["dataset"]))
+    datasets = sorted(set([d.metadata.project for d in detections]))
     return datasets if len(datasets) > 1 else datasets[0]
 
 
@@ -376,13 +322,13 @@ def get_canonical_tz(tz: datetime.tzinfo) -> pytz.tzinfo.BaseTzInfo:
 
 
 def get_timezone(
-    df: DataFrame,
+    detections: list[Detection],
 ) -> pytz.tzinfo.BaseTzInfo | list[pytz.tzinfo.BaseTzInfo]:
-    """Return timezone(s) from APLOSE DataFrame.
+    """Return timezone(s) from Detection list.
 
     Parameters
     ----------
-    df: DataFrame
+    detections: list[Detection]
         APLOSE result Dataframe
 
     Returns
@@ -392,20 +338,20 @@ def get_timezone(
         canonical timezones found in ``start_datetime``.
 
     """
-    timezones = {get_canonical_tz(ts.tzinfo) for ts in df["start_datetime"]}
+    timezones = {get_canonical_tz(d.begin.tzinfo) for d in detections}
 
     if len(timezones) == 1:
         return next(iter(timezones))
     return list(timezones)
 
 
-def check_timestamp(df: DataFrame, timestamp_audio: list[Timestamp] | None) -> None:
+def check_timestamp(detections: list[Detection], timestamp_audio: list[Timestamp] | None) -> None:
     """Check that audio-start timestamps are provided and match the row count.
 
     Parameters
     ----------
-    df: DataFrame
-        APLOSE results Dataframe.
+    detections: list[Detection]
+        ``Detections`` list.
     timestamp_audio: list[Timestamp] | None
         Audio-file start timestamp corresponding to each detection row.
 
@@ -418,8 +364,8 @@ def check_timestamp(df: DataFrame, timestamp_audio: list[Timestamp] | None) -> N
     if timestamp_audio is None:
         msg = "`timestamp_wav` is empty"
         raise ValueError(msg)
-    if len(timestamp_audio) != len(df):
-        msg = "`timestamp_wav` is not the same length as `df`"
+    if len(timestamp_audio) != len(detections):
+        msg = "`timestamp_audio` is not the same length as `detections`"
         raise ValueError(msg)
 
 
@@ -473,7 +419,7 @@ def _build_detection_vector(
     return detect_vec
 
 
-def _create_result_dataframe(
+def _create_result_detections(
     file_vector: list[str],
     start_datetime: list[Timestamp],
     timebin_new: Timedelta,
@@ -481,61 +427,59 @@ def _create_result_dataframe(
     dataset: str,
     label: str,
     annotator: str,
-) -> DataFrame:
+) -> list[Detection]:
     """Create a result DataFrame for one annotator-label combination."""
-    return DataFrame({
-        "dataset": [dataset] * len(file_vector),
-        "filename": file_vector,
-        "start_time": [0] * len(file_vector),
-        "end_time": [timebin_new.total_seconds()] * len(file_vector),
-        "min_frequency": [0] * len(file_vector),
-        "max_frequency": [max_freq] * len(file_vector),
-        "label": [label] * len(file_vector),
-        "annotator": [annotator] * len(file_vector),
-        "start_datetime": start_datetime,
-        "end_datetime": [t + timebin_new for t in start_datetime],
-        "type": ["WEAK"] * len(file_vector),
-    })
+    detections : list[Detection] = []
+    for f, beg in zip(file_vector, start_datetime):
+        detections.append(
+            Detection(
+                begin=beg,
+                end=beg + timebin_new,
+                frequency_bounds=FrequencyBounds(0, max_freq),
+                metadata=DetectionMetaData(project=dataset, filename=f),
+                label=label,
+                detector_info=DetectorInfo(name=annotator),
+                detection_type="WEAK",
+            )
+        )
+    return detections
 
-
-def _normalize_timezones(df: DataFrame) -> DataFrame:
+def _normalize_timezones(detections: list[Detection]) -> list[Detection]:
     """Convert all timestamps to UTC if multiple timezones are present."""
-    if isinstance(get_timezone(df), list):
-        df["start_datetime"] = [
-            to_datetime(elem, utc=True) for elem in df["start_datetime"]
-        ]
-        df["end_datetime"] = [
-            to_datetime(elem, utc=True) for elem in df["end_datetime"]
-        ]
-    return df
+    if isinstance(get_timezone(detections), list):
+        for d in detections:
+            d.begin = d.begin.tz_convert("UTC")
+            d.end = d.end.tz_convert("UTC")
+
+    return detections
 
 
 def _process_detection_combination(
-    df: DataFrame,
+    detections: list[Detection],
     annotator: str,
     label: str,
     timebin_new: Timedelta,
     timestamp_audio: list[Timestamp],
     max_freq: float,
     dataset: str,
-) -> DataFrame | None:
+) -> list[Detection] | None:
     """Process detections for one annotator-label-dataset combination."""
-    df_subset = df[
-        (df["annotator"] == annotator)
-        & (df["label"] == label)
-        & (df["dataset"] == dataset)
+    detections_subset = [
+        d for d in detections if (d.detector_info.name == annotator) &
+                                 (d.label == label) &
+                                 (d.metadata.project == dataset)
     ]
 
-    if df_subset.empty:
-        return None
+    if not detections_subset:
+        return detections_subset
 
     # Create a time vector
-    time_vector = build_time_vector(df_subset, timebin_new)
+    time_vector = build_time_vector(detections_subset, timebin_new)
 
     # Extract detection data
-    ts_detect_beg = df_subset["start_datetime"].to_list()
-    ts_detect_end = df_subset["end_datetime"].to_list()
-    filenames = df_subset["filename"].to_list()
+    ts_detect_beg = [d.begin for d in detections_subset]
+    ts_detect_end = [d.end for d in detections_subset]
+    filenames = [d.metadata.filename for d in detections_subset]
 
     # Build vectors
     filename_vector = _build_filename_vector(
@@ -557,7 +501,7 @@ def _process_detection_combination(
     if not start_datetime:
         return None
 
-    return _create_result_dataframe(
+    return _create_result_detections(
         file_vector,
         start_datetime,
         timebin_new,
@@ -569,16 +513,16 @@ def _process_detection_combination(
 
 
 def reshape_timebin(
-    df: DataFrame,
+    detections: list[Detection],
     timebin_new: Timedelta | None,
     timestamp_audio: list[Timestamp],
-) -> DataFrame:
-    """Reshape an APLOSE result DataFrame according to a new time bin.
+) -> list[Detection]:
+    """Reshape detections according to a new time bin.
 
     Parameters
     ----------
-    df: DataFrame
-        An APLOSE result DataFrame.
+    detections: list[Detection]
+       ``Detection`` instance
     timebin_new: Timedelta
         The size of the new time bin.
     timestamp_audio: list[Timestamp]
@@ -587,26 +531,26 @@ def reshape_timebin(
 
     Returns
     -------
-    df_new_timebin: DataFrame
+    DataFrame
         The reshaped DataFrame
 
     """
-    if df.empty:
-        return df
+    if not detections:
+        return detections
 
     if not timebin_new:
-        return df
+        return detections
 
-    check_timestamp(df, timestamp_audio)
+    check_timestamp(detections, timestamp_audio)
 
     # Extract metadata
-    annotators = get_annotators(df)
-    labels = get_labels(df)
-    max_freq = get_max_freq(df)
-    dataset = get_dataset(df)
+    annotators = get_annotators(detections)
+    labels = get_labels(detections)
+    max_freq = get_max_freq(detections)
+    dataset = get_dataset(detections)
 
     # Normalize timezones if needed
-    df = _normalize_timezones(df)
+    detections = _normalize_timezones(detections)
 
     # Process each annotator-label-dataset combination
     annotators = [annotators] if isinstance(annotators, str) else annotators
@@ -618,7 +562,7 @@ def reshape_timebin(
         for ant in annotators:
             for lbl in labels:
                 result = _process_detection_combination(
-                    df,
+                    detections,
                     ant,
                     lbl,
                     timebin_new,
@@ -629,43 +573,44 @@ def reshape_timebin(
                 if result is not None:
                     results.append(result)
 
-    return (
-        concat(results)
-        .sort_values(by=["start_datetime", "end_datetime", "annotator", "label"])
-        .reset_index(drop=True)
-    )
+    detections = [d for result in results for d in result]
+    return sorted(detections, key=lambda d: (d.begin, d.label, d.detector_info.name))
 
 
-def parse_unique_timestamps(values: Series, datetime_template: str) -> Series:
-    """Parse text timestamps, calling the parser once per distinct value.
+def parse_timestamp(values: list[str], datetime_template: str) -> list[Timestamp]:
+    """Parse text timestamps.
 
     Parameters
     ----------
-    values: Series
-        Text containing timestamps (e.g. filenames), possibly with many repeats.
-    datetime_template: str
+    values : list[str]
+        Text containing timestamps (e.g. filenames).
+    datetime_template : str
         strptime-like template used to parse each value.
 
     Returns
     -------
-    Series
-        Parsed timestamps, with the same index as ``values``.
+    list[Timestamp]
+        Parsed timestamps.
 
     """
-    parsed = {
-        v: strptime_from_text(v, datetime_template=datetime_template)
-        for v in values.unique()
-    }
-    return values.map(parsed)
+    parsed = []
+    for value in values:
+        try:
+            parsed.append(strptime_from_text(value, datetime_template=datetime_template))
+        except Exception:
+            raise ValueError(
+                f"Failed to parse {value!r} with template {datetime_template!r}"
+            ) from None
+    return sorted(parsed)
 
 
-def get_filename_timestamps(df: DataFrame, date_parser: str) -> list[Timestamp]:
+def get_filename_timestamps(detections: list[Detection], date_parser: str) -> list[Timestamp]:
     """Parse audio-file start timestamps from each detection's filename.
 
-    Parameters.
+    Parameters
     ----------
-    df: DataFrame
-        An APLOSE result DataFrame.
+    detections: list[Detection]
+        Detections instance.
     date_parser: str
         Format string used to parse timestamps from the filenames.
 
@@ -676,8 +621,11 @@ def get_filename_timestamps(df: DataFrame, date_parser: str) -> list[Timestamp]:
         DataFrame timezone when the parsed values are naive.
 
     """
-    tz = get_timezone(df)
-    timestamps = parse_unique_timestamps(df["filename"], date_parser).tolist()
+    tz = get_timezone(detections)
+    timestamps = parse_timestamp(
+        values=[d.metadata.filename for d in detections],
+        datetime_template=date_parser
+    )
 
     if all(t.tz is None for t in timestamps):
         timestamps = [t.tz_localize(tz) for t in timestamps]
@@ -699,7 +647,7 @@ def ensure_no_invalid(invalid: list[str], label: str) -> None:
         raise ValueError(msg)
 
 
-def load_detections(config: DetectionConfig) -> DataFrame:
+def load_detections(config: DetectionConfig) -> list[Detection]:
     """Load and filter an APLOSE-formatted detection file.
 
     Parameters
@@ -709,34 +657,35 @@ def load_detections(config: DetectionConfig) -> DataFrame:
 
     Returns
     -------
-    DataFrame
-        Detections that match the selected filters.
+    list[Detection]
+        Detections matching the selected filters.
 
     """
-    df = read_dataframe(config.detection_file)
+    detections = Detection.from_csv(config.detection_file)
 
-    if df.empty:
-        return df
+    if not detections:
+        return detections
 
     if config.type == "WEAK":
-        df = filter_strong_detection(df)
-    df = filter_by_time(df, config.start_datetime, config.end_datetime)
-    df = filter_by_annotator(df, annotator=config.annotator)
-    df = filter_by_label(df, label=config.label)
-    df = filter_by_freq(df, config.min_frequency, config.max_frequency)
-    df = filter_by_confidence(df, config.confidence)
-    filename_ts = get_filename_timestamps(df, config.filename_format)
-    df = reshape_timebin(
-        df,
+        detections = filter_by_type(detections)
+    detections = filter_by_type(detections)
+    detections = filter_by_time(detections, config.start_datetime, config.end_datetime)
+    detections = filter_by_annotator(detections, annotator=config.annotator)
+    detections = filter_by_label(detections, label=config.label)
+    detections = filter_by_freq(detections, config.min_frequency, config.max_frequency)
+    detections = filter_by_confidence(detections, config.confidence)
+    filename_ts = get_filename_timestamps(detections, config.filename_format)
+    detections = reshape_timebin(
+        detections=detections,
         timebin_new=config.timebin_new,
         timestamp_audio=filename_ts,
     )
 
-    return df.sort_values(by=["start_datetime", "end_datetime"]).reset_index(drop=True)
+    return detections
 
 
 def add_weak_detection(
-    df: DataFrame,
+    detections: list[Detection],
     datetime_format: str = TIMESTAMP_FORMAT_AUDIO_FILE,
     max_time: Timedelta | None = None,
     max_freq: float | None = None,
@@ -748,8 +697,8 @@ def add_weak_detection(
 
     Parameters
     ----------
-    df: DataFrame
-        An APLOSE formatted DataFrame.
+    detections: list[Detection]
+        ``Detection`` list.
     datetime_format: str
         A string corresponding to the datetime format in the `filename` column
     max_time: Timedelta
@@ -763,34 +712,26 @@ def add_weak_detection(
         The original rows plus the generated weak detections.
 
     """
-    df = df.copy()
-    annotators = get_annotators(df)
+    det = detections.copy()
+    annotators = get_annotators(det)
     annotators = [annotators] if isinstance(annotators, str) else annotators
-    labels = get_labels(df)
+    labels = get_labels(det)
     labels = [labels] if isinstance(labels, str) else labels
-    dataset_id = get_dataset(df)
-    tz = get_timezone(df)
+    dataset_id = get_dataset(det)
+    tz = get_timezone(det)
 
     if not max_freq:
-        max_freq = get_max_freq(df)
+        max_freq = get_max_freq(det)
     if not max_time:
-        max_time = get_max_time(df)
-
-    df["start_datetime"] = [
-        strftime_osmose_format(start) for start in df["start_datetime"]
-    ]
-    df["end_datetime"] = [strftime_osmose_format(stop) for stop in df["end_datetime"]]
+        max_time = get_max_duration(det)
 
     for ant in annotators:
         for lbl in labels:
-            filenames = (
-                df[(df["annotator"] == ant) & (df["label"] == lbl)]["filename"]
-                .drop_duplicates()
-                .tolist()
-            )
+            filtered_det = [d for d in det if (d.label == lbl and d.detector_info.name == ant)]
+            filenames = set(d.metadata.filename for d in filtered_det)
             for f in filenames:
-                test = df[(df["filename"] == f) & (df["label"] == lbl)]["type"]
-                if test.any():
+                test = [d.type for d in filtered_det if (d.metadata.filename == f and d.label == lbl)]
+                if len(test) > 0:
                     start_datetime = strptime_from_text(
                         text=f,
                         datetime_template=datetime_format,
@@ -800,29 +741,24 @@ def add_weak_detection(
                         start_datetime = tz.localize(start_datetime)
 
                     end_datetime = start_datetime + max_time
-                    new_row = dict.fromkeys(df.columns, np.nan)
-                    new_row.update({
-                        "dataset": dataset_id,
-                        "filename": f,
-                        "start_time": 0,
-                        "end_time": max_time.total_seconds(),
-                        "min_frequency": 0,
-                        "max_frequency": max_freq,
-                        "label": lbl,
-                        "annotator": ant,
-                        "start_datetime": strftime_osmose_format(start_datetime),
-                        "end_datetime": strftime_osmose_format(end_datetime),
-                        "type": "WEAK",
-                        "confidence": None,
-                    })
-                    new_row_df = DataFrame([new_row])
-                    df = concat([df, new_row_df], ignore_index=True)
 
-    return df.sort_values(by=["start_datetime", "annotator"]).reset_index(drop=True)
+                    det.append(
+                        Detection(
+                            begin=start_datetime,
+                            end=end_datetime,
+                            frequency_bounds=FrequencyBounds(0, max_freq),
+                            metadata=DetectionMetaData(project=dataset_id, filename=f),
+                            label=lbl,
+                            detector_info=DetectorInfo(name=ant),
+                            detection_type="WEAK",
+                        )
+                    )
+
+    return sorted(det, key=lambda d: (d.begin, d.label, d.detector_info.name))
 
 
 def intersection_or_union(
-    df: DataFrame,
+    detections: list[Detection],
     user_sel: str,
     effort: Any | None = None,
 ) -> DataFrame:
@@ -834,11 +770,11 @@ def intersection_or_union(
 
     Parameters
     ----------
-    df : DataFrame
+    detections: list[Detection]
         APLOSE-formatted detections from multiple annotators.
-    user_sel : str
+    user_sel: str
         Selection to apply: ``"intersection"``, ``"union"``, or ``"all"``.
-    effort : Any | None
+    effort: Any | None
         Optional recording effort used to restrict the compared time bins.
 
     Returns
@@ -852,29 +788,34 @@ def intersection_or_union(
     ValueError
         If fewer than two annotators are present or ``user_sel`` is unsupported.
     """
-    annotators = get_annotators(df)
+    annotators = get_annotators(detections)
     annotators = [annotators] if isinstance(annotators, str) else annotators
     if annotators is None or len(annotators) <= 1:
         msg = "Not enough annotators detected"
         raise ValueError(msg)
 
-    datasets = get_dataset(df)
-    labels = get_labels(df)
-    end_frequency = get_max_freq(df)
+    datasets = get_dataset(detections)
+    labels = get_labels(detections)
+    end_frequency = get_max_freq(detections)
 
     annotators = [annotators] if isinstance(annotators, str) else annotators
     datasets = [datasets] if isinstance(datasets, str) else datasets
     labels = [labels] if isinstance(labels, str) else labels
 
     if user_sel == "all":
-        return df
+        return detections
 
     if user_sel not in {"intersection", "union"}:
         msg = "'user_sel' must be either 'intersection' or 'union'"
         raise ValueError(msg)
 
-    timebin = Timedelta(df["end_time"].iloc[0], "s")
-    df_count = get_count(df=df, bin_size=timebin, effort=effort)
+    timebin = get_max_duration(detections)
+
+    df_count = get_count(
+        detections=detections,
+        bin_size=timebin,
+        effort=effort,
+    )
 
     if user_sel == "intersection":
         # Keep only time bins where ALL annotators detected something
@@ -892,15 +833,16 @@ def intersection_or_union(
     # Get the selected timestamps
     selected_times = df_count.index[mask]
 
-    # Filter original df to rows whose start_time falls in selected_times
-    result = df[df["start_datetime"].isin(selected_times)].copy()
+    # Filter original detections to rows whose start_time falls in selected_times
+    result = [d for d in detections if d.begin in selected_times]
 
     # Drop duplicates keeping one row per timebin
-    result = result.drop_duplicates(subset=["start_datetime"])
+    result = drop_duplicates(detections, "begin")
 
-    result = result.assign(annotator=annotator_name)
-    result = result.assign(end_frequency=end_frequency)
-    result = result.assign(label=label_name)
-    result = result.assign(dataset=dataset_name)
+    for d in result:
+        d.detector_info.name = annotator_name
+        d.frequency_bounds.max = end_frequency
+        d.label = label_name
+        d.metadata.project = dataset_name
 
     return result
