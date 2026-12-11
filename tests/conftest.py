@@ -22,7 +22,7 @@ from disclose.dataclass.detection_data import DetectionData
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import get_count
 
-SAMPLE = """dataset,filename,start_time,end_time,min_frequency,max_frequency,label,annotator,start_datetime,end_datetime,type,confidence
+SAMPLE = """dataset,filename,start_time,end_time,min_frequency,max_frequency,label,annotator,start_datetime,end_datetime,type,confidence_indicator_level
 sample_dataset,2025_01_25_06_20_00,0.0,10.0,0.0,72000.0,lbl2,ann2,2025-01-25T06:20:00.000+00:00,2025-01-25T06:20:10.000+00:00,WEAK,0.11
 sample_dataset,2025_01_25_06_20_00,3.46662989520132,4.02371759514617,7523.0,15257.0,lbl2,ann2,2025-01-25T06:20:03.466+00:00,2025-01-25T06:20:04.023+00:00,BOX,0.23
 sample_dataset,2025_01_25_06_20_00,0.0,10.0,0.0,72000.0,lbl1,ann2,2025-01-25T06:20:00.000+00:00,2025-01-25T06:20:10.000+00:00,WEAK,0.26
