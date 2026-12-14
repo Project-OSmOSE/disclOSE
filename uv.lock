@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -784,7 +784,7 @@ requires-dist = [
     { name = "gpxpy", specifier = ">=1.6.2" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },
-    { name = "osekit", specifier = ">=1.7.0" },
+    { name = "osekit", specifier = ">=1.7.1" },
     { name = "pandas", specifier = ">=3.1.2" },
     { name = "pypamguard", specifier = ">=1.0.0" },
     { name = "pytz", specifier = ">=2026.6" },
@@ -1979,7 +1979,7 @@ wheels = [
 
 [[package]]
 name = "osekit"
-version = "1.7.0"
+version = "1.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
@@ -1994,9 +1994,9 @@ dependencies = [
     { name = "soxr" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c4/19/8fdc8403214d70ab285dcf66cf467adea9b86afeb77096511d679023177e/osekit-1.7.0.tar.gz", hash = "sha256:af7f0ee08eb63ff4f820b2f2bed2ca84cb6178af1d7a3bfd510052b9304e00c5", size = 10750956, upload-time = "2026-12-09T14:05:54.912Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/99/9851ff6222c80da9e8ef2536ce2f3c4de7c8cab2812cb1a5eceb2acfd90e/osekit-1.7.1.tar.gz", hash = "sha256:619039536a026180f95dfd95ff02b0adb01cfb6860b95f240d5d75ba9fec650a", size = 10751148, upload-time = "2026-12-10T17:44:07.299Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5f/69/5756695d8a494c9d2c04823e63043c80910f8bf0b918da6529c9b646dff2/osekit-1.7.0-py3-none-any.whl", hash = "sha256:63e8d0dd70e7f7acdc27c884ec483eb6bbf0128f16dc847fb7d77b5e27796cd6", size = 108904, upload-time = "2026-12-09T14:05:53.065Z" },
+    { url = "https://files.pythonhosted.org/packages/52/68/59f9a9cd0bf11bd3a16681c33aaf022d37aac50ec2f428cfa6c93346302c/osekit-1.7.1-py3-none-any.whl", hash = "sha256:ef9a02bedba60f70de7dee18ec94bd172e9339241884f14ed566db4da303546a", size = 109097, upload-time = "2026-12-10T17:44:05.888Z" },
 ]
 
 [[package]]
