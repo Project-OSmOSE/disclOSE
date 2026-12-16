@@ -20,7 +20,13 @@ from numpy import (
     sqrt,
     zeros,
 )
-from osekit.utils.timestamp import strftime_osmose_format, strptime_from_text
+from osekit.core.detection import (
+    Detection,
+    DetectionMetaData,
+    DetectorInfo,
+    FrequencyBounds,
+)
+from osekit.utils.timestamp import strptime_from_text
 from pandas import (
     DataFrame,
     Series,
@@ -38,7 +44,7 @@ from scipy import stats
 from sklearn import mixture
 from tqdm import tqdm
 
-from disclose.utils.filtering import find_delimiter, parse_unique_timestamps
+from disclose.utils.filtering import find_delimiter, parse_timestamp
 from disclose.utils.visualisation import set_dynamic_ylim
 
 if TYPE_CHECKING:
@@ -49,7 +55,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def pod2aplose(
+def pod2detection(
     df: DataFrame,
     tz: pytz.timezone | None = None,
     *,
@@ -57,7 +63,7 @@ def pod2aplose(
     label: str,
     annotator: str,
     bin_size: Timedelta,
-) -> DataFrame:
+) -> list[Detection]:
     """Format PODs DataFrame to match an APLOSE format.
 
     Parameters
@@ -77,8 +83,8 @@ def pod2aplose(
 
     Returns
     -------
-    DataFrame
-        An APLOSE formatted DataFrame.
+    list[Detections]
+        APLOSE formatted ``Detection`` list.
 
     """
     fpod_start_dt = [pytz.UTC.localize(entry) for entry in df["Datetime"]]
@@ -86,26 +92,21 @@ def pod2aplose(
     if tz:
         fpod_start_dt = [entry.tz_convert(tz) for entry in fpod_start_dt]
 
-    data = {
-        "dataset": [dataset_name] * len(df),
-        "filename": list(fpod_start_dt),
-        "start_time": [0] * len(df),
-        "end_time": [bin_size.total_seconds()] * len(df),
-        "min_frequency": [0] * len(df),
-        "max_frequency": [0] * len(df),
-        "label": [label] * len(df),
-        "annotator": [annotator] * len(df),
-        "start_datetime": [
-            strftime_osmose_format(entry.floor(bin_size)) for entry in fpod_start_dt
-        ],
-        "end_datetime": [
-            strftime_osmose_format(entry.floor(bin_size) + bin_size)
-            for entry in fpod_start_dt
-        ],
-        "type": ["WEAK"] * len(df),
-    }
+    detections: list[Detection] = []
+    for i, dt in enumerate(fpod_start_dt):
+        detections.append(
+            Detection(
+                begin=dt.floor(bin_size),
+                end=dt.floor(bin_size) + bin_size,
+                frequency_bounds=FrequencyBounds(0, 0),
+                label=label,
+                metadata=DetectionMetaData(project=dataset_name, filename=dt),
+                detector_info=DetectorInfo(name=annotator),
+                detection_type="WEAK",
+            )
+        )
 
-    return DataFrame(data)
+    return detections
 
 
 def load_pod_folder(
@@ -166,7 +167,7 @@ def load_pod_folder(
 def _process_csv_data(data: DataFrame) -> DataFrame:
     """Process CSV data with filtering and datetime conversion."""
     data_filtered = _filter_csv_data(data)
-    data_filtered["Datetime"] = parse_unique_timestamps(
+    data_filtered["Datetime"] = parse_timestamp(
         data_filtered["ChunkEnd"],
         "%d/%m/%Y %H:%M",
     )

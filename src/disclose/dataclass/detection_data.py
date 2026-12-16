@@ -15,25 +15,21 @@
 from __future__ import annotations
 
 import logging
-from copy import copy as _copy
+from collections import Counter
+from copy import deepcopy as _deepcopy
 from dataclasses import dataclass, field, replace
+from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
+from osekit.core.detection import Detection
 from pandas import (
-    NA,
     DataFrame,
-    MultiIndex,
     Timedelta,
-    concat,
-    cut,
     date_range,
-    isna,
-    read_csv,
-    to_datetime,
 )
 from pandas.tseries import offsets
 
@@ -41,18 +37,15 @@ from disclose.dataclass.detection_config import DetectionConfig
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import (
     add_season_period,
-    build_time_vector,
     get_count,
-    get_labels_and_annotators,
     get_sun_times,
     get_time_range_and_bin_size,
 )
 from disclose.utils.filtering import (
-    _build_detection_vector,
     get_annotators,
     get_dataset,
     get_labels,
-    get_max_time,
+    get_max_duration,
     get_timezone,
     load_detections,
 )
@@ -162,19 +155,14 @@ def _get_locator_from_offset(
     raise ValueError(msg)
 
 
-def empty_dataframe() -> DataFrame:
-    """Return an empty DataFrame with the mandatory APLOSE columns."""
-    return DataFrame(columns=APLOSE_COLUMNS)
-
-
 @dataclass(eq=False)
 class DetectionData:
-    """Handle APLOSE-formatted detection data.
+    """Handle APLOSE-formatted detections.
 
     Attributes
     ----------
-    df: DataFrame
-        APLOSE-formatted detections.
+    detections: list[Detection]
+        APLOSE-formatted detections as a list of OSEkit's ``Detection`` instances.
     config: DetectionConfig
         Configuration the data was loaded with.
     lat, lon: float | None
@@ -203,7 +191,7 @@ class DetectionData:
 
     """
 
-    df: DataFrame = field(default_factory=empty_dataframe)
+    detections: list[Detection] = field(default_factory=list)
     config: DetectionConfig = field(default_factory=DetectionConfig.empty)
 
     lat: float | None = None
@@ -211,60 +199,6 @@ class DetectionData:
 
     _start_datetime: Timestamp | None = field(default=None, init=False, repr=False)
     _end_datetime: Timestamp | None = field(default=None, init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        """Check APLOSE formatting and infer missing configuration values."""
-        missing = [col for col in APLOSE_COLUMNS if col not in self.df.columns]
-        if missing:
-            msg = f"DataFrame is not APLOSE-formatted, missing columns: {missing}"
-            raise ValueError(msg)
-
-        self._infer_config_from_dataframe()
-
-    def _infer_config_from_dataframe(self) -> None:
-        """Fill unset config fields using metadata present in the DataFrame."""
-        if self.df.empty:
-            return
-
-        config_fields = {
-            "annotator": get_annotators(self.df),
-            "label": get_labels(self.df),
-        }
-        for field_name, reduction in (
-            ("min_frequency", "min"),
-            ("max_frequency", "max"),
-        ):
-            if field_name in self.df.columns:
-                config_fields[field_name] = getattr(self.df[field_name], reduction)()
-
-        config_fields.update(
-            {
-                "start_datetime": to_datetime(
-                    self.df["start_datetime"],
-                    format="mixed",
-                    utc=True,
-                ).min(),
-                "end_datetime": to_datetime(
-                    self.df["end_datetime"],
-                    format="mixed",
-                    utc=True,
-                ).max(),
-                "timebin_origin": get_max_time(self.df),
-            },
-        )
-
-        if "type" in self.df.columns:
-            types = self.df["type"].dropna().unique()
-            if len(types) == 1:
-                config_fields["type"] = types[0]
-
-        for field_name, value in config_fields.items():
-            if (
-                getattr(self.config, field_name) is None
-                and value is not None
-                and (isinstance(value, (str, list)) or not isna(value))
-            ):
-                setattr(self.config, field_name, value)
 
     def __str__(self) -> str:
         """Return a summary of the data bounds, annotators, labels, and datasets."""
@@ -277,25 +211,32 @@ class DetectionData:
         )
 
     def __repr__(self) -> str:
-        """Return the same summary as :meth:`__str__`."""
+        """Return the same summary as `__str__`."""
         return self.__str__()
+
+    def __post_init__(self):
+        if self.detections != []:
+            self.detections = sorted(
+                self.detections, key=lambda d: (d.begin, d.label, d.detector_info.name)
+            )
+        # TODO: reshape detection if ``Detection`` instance created with detection arg and dict using a timebin_new
 
     # %% properties
 
     @property
     def annotator(self) -> str | list[str] | None:
         """Annotator(s) of the data (a ``str`` if there is only one)."""
-        return get_annotators(self.df)
+        return get_annotators(self.detections)
 
     @property
     def label(self) -> str | list[str] | None:
         """Label(s) of the data (a ``str`` if there is only one)."""
-        return get_labels(self.df)
+        return get_labels(self.detections)
 
     @property
     def dataset(self) -> str | list[str] | None:
         """Dataset(s) of the data (a ``str`` if there is only one)."""
-        return get_dataset(self.df)
+        return get_dataset(self.detections)
 
     @property
     def start_datetime(self) -> Timestamp | None:
@@ -306,7 +247,7 @@ class DetectionData:
         """
         if self._start_datetime is not None:
             return self._start_datetime
-        return self._bound("start_datetime", self.config.start_datetime, earliest=True)
+        return self._bound(self.config.start_datetime, earliest=True)
 
     @property
     def end_datetime(self) -> Timestamp | None:
@@ -317,7 +258,7 @@ class DetectionData:
         """
         if self._end_datetime is not None:
             return self._end_datetime
-        return self._bound("end_datetime", self.config.end_datetime, earliest=False)
+        return self._bound(self.config.end_datetime, earliest=False)
 
     @property
     def coordinates(self) -> tuple[float | None, float | None]:
@@ -343,9 +284,9 @@ class DetectionData:
 
         Timezone-aware timestamps are returned untouched.
         """
-        if timestamp.tz is not None or self.df.empty:
+        if timestamp.tz is not None or not self.detections:
             return timestamp
-        tz = get_timezone(self.df)
+        tz = get_timezone(self.detections)
         if isinstance(tz, list):
             msg = (
                 "Cannot localize a naive timestamp: the data has several timezones. "
@@ -356,45 +297,22 @@ class DetectionData:
 
     def _bound(
         self,
-        column: Literal["start_datetime", "end_datetime"],
         config_value: Timestamp | None,
         *,
         earliest: bool,
     ) -> Timestamp | None:
         """Return the earliest/latest between the config value and the data."""
-        candidates = []
         if config_value is not None:
-            candidates.append(self._localize(config_value))
-        if not self.df.empty:
-            series = to_datetime(self.df[column], format="mixed", utc=True)
-            candidates.append(series.min() if earliest else series.max())
-        if not candidates:
-            return None
-        return min(candidates) if earliest else max(candidates)
+            return self._localize(config_value)
 
-    @staticmethod
-    def _as_pairs(
-        annotator: str | list[str],
-        label: str | list[str],
-    ) -> list[tuple[str, str]]:
-        """Pair annotators and labels, broadcasting a lone ``str`` if needed."""
-        annotators = (
-            [annotator] * (1 if isinstance(label, str) else len(label))
-            if isinstance(annotator, str)
-            else list(annotator)
-        )
-        labels = (
-            [label] * (1 if isinstance(annotator, str) else len(annotator))
-            if isinstance(label, str)
-            else list(label)
-        )
-        if len(annotators) != len(labels):
-            msg = (
-                f"Length of annotator ({len(annotators)}) and"
-                f" label ({len(labels)}) must match."
+        if self.detections:
+            return (
+                min(d.begin for d in self.detections)
+                if earliest
+                else max(d.end for d in self.detections)
             )
-            raise ValueError(msg)
-        return list(zip(annotators, labels, strict=True))
+
+        return None
 
     # %% constructors
 
@@ -415,7 +333,7 @@ class DetectionData:
             Optional (lat, lon) of the recorder.
 
         """
-        obj = cls(df=load_detections(config), config=config)
+        obj = cls(detections=load_detections(config), config=config)
         if coordinates is not None:
             obj.coordinates = coordinates
         return obj.reshape(config.start_datetime, config.end_datetime)
@@ -471,21 +389,32 @@ class DetectionData:
 
         """
         if not datasets:
-            msg = "No DataAplose to merge."
+            msg = "No ``DetectionData`` instance to merge."
             raise ValueError(msg)
 
-        df = (
-            concat([d.df for d in datasets], ignore_index=True)
-            .sort_values(["start_datetime", "end_datetime", "annotator", "label"])
-            .reset_index(drop=True)
+        detections = [d for ds in datasets for d in ds.detections]
+        detections = sorted(
+            detections, key=lambda d: (d.begin, d.label, d.detector_info.name)
         )
-        obj = cls(df=df, config=DetectionConfig.merge([d.config for d in datasets]))
+
+        obj = cls(
+            detections=detections,
+            config=DetectionConfig.merge([d.config for d in datasets]),
+        )
+        starts = [ds.start_datetime for ds in datasets]
+        ends = [ds.end_datetime for ds in datasets]
+        obj._start_datetime = min(
+            (value for value in starts if value is not None), default=None
+        )
+        obj._end_datetime = max(
+            (value for value in ends if value is not None), default=None
+        )
 
         coordinates = {d.coordinates for d in datasets if None not in d.coordinates}
         if len(coordinates) == 1:
             obj.coordinates = coordinates.pop()
 
-        if isinstance(get_timezone(df), list):
+        if isinstance(get_timezone(detections), list):
             obj.change_tz("UTC")
             logger.info(
                 "Several timezones found in DataFrame, all timestamps are converted "
@@ -497,10 +426,12 @@ class DetectionData:
     # %% transformations
 
     def copy(self) -> Self:
-        """Return an independent copy (the DataFrame is copied)."""
-        new = replace(self, df=self.df.copy(), config=_copy(self.config))
-        new._start_datetime = self._start_datetime  # ruff: ignore[private-member-access]
-        new._end_datetime = self._end_datetime  # ruff: ignore[private-member-access]
+        """Return an independent copy of the data and its configuration."""
+        new = replace(
+            self, detections=_deepcopy(self.detections), config=_deepcopy(self.config)
+        )
+        new._start_datetime = self._start_datetime
+        new._end_datetime = self._end_datetime
         return new
 
     def reshape(
@@ -528,29 +459,32 @@ class DetectionData:
         """
         if start_datetime is None and end_datetime is None:
             logger.debug("No begin/end timestamps provided, nothing to reshape.")
+            self._start_datetime = min(d.begin for d in self.detections)
+            self._end_datetime = max(d.end for d in self.detections)
             return self
-        if self.df.empty:
-            logger.debug("Empty DataFrame, nothing to reshape.")
+        if not self.detections:
+            logger.debug("Empty `Detection` list, nothing to reshape.")
             return self
 
         start = (
             self._localize(start_datetime)
             if start_datetime is not None
-            else self.df["start_datetime"].min()
+            else min(d.begin for d in self.detections)
         )
         end = (
             self._localize(end_datetime)
             if end_datetime is not None
-            else self.df["end_datetime"].max()
+            else max(d.end for d in self.detections)
         )
         if start >= end:
             msg = "Begin timestamp is not anterior than end timestamp."
             raise ValueError(msg)
 
         self._start_datetime, self._end_datetime = start, end
-        self.df = self.df[
-            (self.df["start_datetime"] >= start) & (self.df["end_datetime"] <= end)
+        self.detections = [
+            d for d in self.detections if (d.begin >= start and d.end <= end)
         ]
+
         return self
 
     def change_tz(self, tz: str | tzinfo) -> None:
@@ -567,71 +501,19 @@ class DetectionData:
         >>> data.change_tz(pytz.timezone("Etc/GMT-2"))
 
         """
-        self.df = self.df.assign(
-            **{
-                col: to_datetime(self.df[col], utc=True).dt.tz_convert(tz)
-                for col in ("start_datetime", "end_datetime")
-            },
-        )
+        for d in self.detections:
+            d.begin = d.begin.tz_convert(tz)
+            d.end = d.end.tz_convert(tz)
+
         start, end = self.start_datetime, self.end_datetime
         self._start_datetime = None if start is None else start.tz_convert(tz)
         self._end_datetime = None if end is None else end.tz_convert(tz)
-
-    def filter_df(
-        self,
-        annotator: str | list[str],
-        label: str | list[str],
-    ) -> DataFrame:
-        """Filter the detections on annotator/label pairs.
-
-        Annotators and labels are paired element-wise (not as a cross-product):
-        ``(["a1", "a2"], ["l1", "l2"])`` selects ``(a1, l1)`` and ``(a2, l2)``.
-        A lone ``str`` is broadcast to the length of the other argument.
-
-        Parameters
-        ----------
-        annotator: str | list[str]
-            The annotator or list of annotators to filter.
-        label: str | list[str]
-            The label or list of labels to filter.
-
-        Returns
-        -------
-        The filtered DataFrame, with a reset index.
-
-        Raises
-        ------
-        ValueError
-            If annotator or label are unknown, if the lists differ in length,
-            or if a pair has no detection.
-
-        """
-        pairs = self._as_pairs(annotator, label)
-        known_annotators = set(self.df["annotator"])
-        known_labels = set(self.df["label"])
-
-        for ant, lbl in pairs:
-            if ant not in known_annotators:
-                msg = f'Annotator "{ant}" not in APLOSE DataFrame'
-                raise ValueError(msg)
-            if lbl not in known_labels:
-                msg = f'Label "{lbl}" not in APLOSE DataFrame'
-                raise ValueError(msg)
-            if not ((self.df["annotator"] == ant) & (self.df["label"] == lbl)).any():
-                msg = (
-                    f"DataFrame with annotator '{ant}' / label '{lbl}'"
-                    f" contains no detection."
-                )
-                raise ValueError(msg)
-
-        mask = MultiIndex.from_frame(self.df[["annotator", "label"]]).isin(pairs)
-        return self.df.loc[mask].reset_index(drop=True)
 
     def filter(
         self,
         annotator: str | list[str],
         label: str | list[str],
-    ) -> Self:
+    ) -> DetectionData:
         """Return a new ``DetectionData`` containing only selected detections.
 
         Parameters
@@ -649,18 +531,24 @@ class DetectionData:
 
         """
         filtered = self.copy()
-        filtered.df = self.filter_df(annotator, label)
+        label = [label] if isinstance(label, str) else label
+        annotator = [annotator] if isinstance(annotator, str) else annotator
+        filtered.detections = [
+            d
+            for d in filtered.detections
+            if (d.label in label and d.detector_info.name in annotator)
+        ]
         return filtered
 
     # %% analysis
 
     def overview(self, annotator: str | list[str]) -> DataFrame:
-        """Return a table of detection counts by label and annotator.
-
-        If ``annotator`` is provided, the table is restricted to the selected
-        annotator or annotators.
-        """
-        return overview(df=self.df, annotator=annotator)
+        """Return a table of detection counts by label and annotator."""
+        annotator = [annotator] if isinstance(annotator, str) else annotator
+        filtered_detections = [
+            d for d in self.detections if d.detector_info.name in annotator
+        ]
+        return overview(filtered_detections)
 
     def detection_perf(
         self,
@@ -689,13 +577,17 @@ class DetectionData:
             Timestamps of each of these categories.
 
         """
-        df_filtered = self.filter_df(annotator, label)
 
-        end_times = df_filtered["end_time"].dropna()
-        if not end_times.empty and end_times.min() != end_times.max():
+        pairs = list(zip(annotator, label, strict=True))
+        filtered_detections = [
+            d for d in self.detections if (d.detector_info.name, d.label) in pairs
+        ]
+
+        end_times = {d.duration for d in filtered_detections}
+        if len(end_times) > 1:
             msg = "Multiple time bins detected in DataFrame."
             raise ValueError(msg)
-        timebin = Timedelta(df_filtered["end_time"].iloc[0], "s")
+        timebin = get_max_duration(filtered_detections)
 
         effort = (
             RecordingEffort.from_config(config=self.config, bin_size=timebin)
@@ -704,48 +596,35 @@ class DetectionData:
         )
 
         return detection_perf(
-            df=df_filtered,
+            detections=filtered_detections,
             ref=(annotator[0], label[0]),
             time=date_range(self.start_datetime, self.end_datetime, freq=timebin),
             effort=effort,
         )
 
     def add_dpm(self) -> None:
-        """Add the detection per minute `DPM` column to DataFrame."""
-        df_dpm = read_csv(
-            self.config.detection_file, parse_dates=["start_datetime", "end_datetime"]
+        """Attach the detections-per-bin count to each FPOD/CPOD detection."""
+        timebin = self.config.timebin_new
+        if timebin is None:
+            msg = "A time bin is required to calculate detections per minute."
+            raise ValueError(msg)
+
+        pod_detections = [
+            detection
+            for detection in self.detections
+            if detection.detector_info.name.lower() in {"fpod", "cpod"}
+        ]
+        counts = Counter(
+            (detection.detector_info.name.casefold(), detection.begin.floor(timebin))
+            for detection in pod_detections
         )
-        self.df["dpm_count"] = NA
-        ts_detect_beg = df_dpm["start_datetime"].to_list()
-        ts_detect_end = df_dpm["end_datetime"].to_list()
 
-        annotators = (
-            [self.annotator] if isinstance(self.annotator, str) else self.annotator
-        )
-
-        for ann in annotators:
-            if ann.lower() in {"fpod", "cpod"}:
-                df_sel = self.df[(self.df["annotator"] == ann)]
-                time_vector = build_time_vector(df_sel, self.config.timebin_new)
-                bins = list(time_vector) + [time_vector[-1] + self.config.timebin_new]
-
-                detect_vec = _build_detection_vector(
-                    time_vector,
-                    ts_detect_beg,
-                    ts_detect_end,
-                )
-
-                counts = (
-                    cut(ts_detect_beg, bins=bins, right=False)
-                    .value_counts()
-                    .sort_index()
-                )
-
-                dpm_values = [
-                    counts.iloc[i] for i, detected in enumerate(detect_vec) if detected
-                ]
-
-                self.df.loc[df_sel.index, "dpm_count"] = dpm_values
+        for detection in pod_detections:
+            key = (
+                detection.detector_info.name.casefold(),
+                detection.begin.floor(timebin),
+            )
+            detection.dpm_count = counts[key]
 
     def process_feeding_buzz(
         self,
@@ -775,6 +654,7 @@ class DetectionData:
             raise ValueError(msg)
 
         self.add_dpm()
+
         data_buzz = load_pod_folder(folder, "txt")
 
         if method == "threshold":
@@ -788,9 +668,14 @@ class DetectionData:
                 comp=comp,
             )
 
+        timebin = self.config.timebin_new
+        if timebin is None:
+            msg = "A time bin is required to process feeding-buzz detections."
+            raise ValueError(msg)
+
         reshaped_buzz = filtered_buzz.copy()
         reshaped_buzz["start_datetime"] = reshaped_buzz["start_datetime"].dt.floor(
-            self.config.timebin_new,
+            timebin
         )
         sum_buzz = (
             reshaped_buzz
@@ -801,14 +686,43 @@ class DetectionData:
         )
 
         buzz_counts = sum_buzz.set_index("start_datetime")[f"fbm_count_{method}"]
-        detection_bins = self.df["start_datetime"].dt.floor(self.config.timebin_new)
-        self.df[f"fbm_count_{method}"] = detection_bins.map(buzz_counts)
-        self.df[f"FBR_{method}"] = self.df[f"fbm_count_{method}"] / self.df["dpm_count"]
+        dpm_counts = {
+            detection.begin.floor(timebin): detection.dpm_count
+            for detection in self.detections
+            if detection.detector_info.name.casefold() in {"fpod", "cpod"}
+            and hasattr(detection, "dpm_count")
+        }
+        dpm_column = f"dpm_count_{method}"
+        fbr_column = f"FBR_{method}"
+        fbm_column = f"fbm_count_{method}"
 
-        filtered_buzz[f"dpm_count_{method}"] = self.df["dpm_count"]
-        filtered_buzz[f"FBR_{method}"] = self.df[f"FBR_{method}"]
+        filtered_buzz = filtered_buzz.copy()
+        filtered_buzz["start_datetime"] = filtered_buzz["start_datetime"].dt.floor(
+            timebin
+        )
+        filtered_buzz[dpm_column] = filtered_buzz["start_datetime"].map(dpm_counts)
+        filtered_buzz[fbr_column] = (
+            filtered_buzz[fbm_column] / filtered_buzz[dpm_column]
+        )
 
-        rows_over_one = (self.df[f"FBR_{method}"] > 1).sum()
+        for detection in self.detections:
+            if detection.detector_info.name.casefold() not in {
+                "fpod",
+                "cpod",
+            } or not hasattr(detection, "dpm_count"):
+                continue
+            detection_bin = detection.begin.floor(timebin)
+            fbm_count = buzz_counts.get(detection_bin, 0)
+            setattr(detection, fbm_column, fbm_count)
+            setattr(
+                detection,
+                fbr_column,
+                fbm_count / detection.dpm_count
+                if detection.dpm_count
+                else float("nan"),
+            )
+
+        rows_over_one = (filtered_buzz[fbr_column] > 1).sum()
         if rows_over_one:
             msg = f"{rows_over_one} rows have FBR > 1."
             logger.warning(msg)
@@ -1021,7 +935,7 @@ class PlotAccessor:
                 raise ValueError(msg)
 
         if effort:
-            effort_bin_size = bin_size or get_max_time(data.df)
+            effort_bin_size = bin_size or get_max_duration(data.detections)
             if effort_bin_size is None:
                 msg = "Detection data are required to show recording effort."
                 raise ValueError(msg)
@@ -1049,7 +963,7 @@ class PlotAccessor:
                 self._add_polar_rise_set(ax=ax)
 
             else:
-                tz = get_timezone(data.df)
+                tz = get_timezone(data.detections)
                 if isinstance(tz, list):
                     msg = "Several timezones not supported."
                     raise ValueError(msg)
@@ -1106,21 +1020,27 @@ class PlotAccessor:
         data = self._data
 
         color = kwargs.pop("color", None)
-        labels, annotators = get_labels_and_annotators(data.filter_df(annotator, label))
+        labels = [label] if isinstance(label, str) else label
+        annotators = [annotator] if isinstance(annotator, str) else annotator
+        pairs = list(product(annotators, labels))
+        total_rank = len(pairs)
 
-        total_rank = len(labels)
         percentage_max_val = 0.0
-        ax._disclose_histogram_max_val = None  # ruff: ignore[private-member-access]
+        ax._disclose_histogram_max_val = None
 
-        for i, (ann, lbl) in enumerate(zip(annotators, labels, strict=True)):
-            df_filtered = data.filter_df(ann, lbl)
+        for i, (ann, lbl) in enumerate(pairs):
+            filtered_detections = [
+                d
+                for d in data.detections
+                if (d.label == lbl and d.detector_info.name == ann)
+            ]
 
-            if df_filtered.empty:
+            if not filtered_detections:
                 continue
 
-            bin_res = get_max_time(df_filtered)
+            bin_res = get_max_duration(filtered_detections)
             _, bin_size_dt = get_time_range_and_bin_size(
-                df_filtered["start_datetime"].tolist(),
+                [d.begin for d in filtered_detections],
                 bin_size,
             )
             if bin_res is not None and bin_res > Timedelta(0):
@@ -1133,14 +1053,14 @@ class PlotAccessor:
                 kwargs["color"] = color[i]
 
             if len(set(annotators)) == 1:
-                kwargs["label"] = labels[i]
+                kwargs["label"] = lbl
             elif len(set(labels)) == 1:
-                kwargs["label"] = annotators[i]
+                kwargs["label"] = ann
             else:
-                kwargs["label"] = f"{annotators[i]} - {labels[i]}"
+                kwargs["label"] = f"{ann} - {lbl}"
 
             histo(
-                df=get_count(df_filtered, bin_size),
+                df=get_count(filtered_detections, bin_size),
                 ax=ax,
                 bin_size=bin_size,
                 time_bin=bin_res,
@@ -1150,7 +1070,7 @@ class PlotAccessor:
             )
 
         if percentage_max_val > 0:
-            ax._disclose_histogram_max_val = percentage_max_val  # ruff: ignore[private-member-access]
+            ax._disclose_histogram_max_val = percentage_max_val
 
         set_plot_title(ax, annotators, labels)
         update_legend(ax)
@@ -1159,8 +1079,8 @@ class PlotAccessor:
 
     def polar(
         self,
-        annotator: str | list[str],
-        label: str | list[str],
+        annotator: str,
+        label: str,
         *,
         ax: Axes | None = None,
         **kwargs: Any,
@@ -1171,8 +1091,8 @@ class PlotAccessor:
         ----------
         ax: Axes | None
             Optional polar Axes; created with a polar projection when omitted.
-        annotator, label: str | list[str]
-            Selection, see :meth:`DetectionData.filter_df`.
+        annotator, label: str
+            Annotator / label selection.
         **kwargs
             Forwarded to ``ax.bar`` (color, alpha, edgecolor...).
 
@@ -1182,13 +1102,16 @@ class PlotAccessor:
 
         """
         ax = self._get_ax(ax, polar=True)
-
+        filtered_detections = [
+            d
+            for d in self._data.detections
+            if (d.label == label and d.detector_info.name == annotator)
+        ]
         result = polar(
-            df=self._data.filter_df(annotator, label),
+            detections=filtered_detections,
             ax=ax,
             **kwargs,
         )
-
         self._tight_layout(ax)
         return result
 
@@ -1214,10 +1137,14 @@ class PlotAccessor:
         """
         ax = self._get_ax(ax)
         data = self._data
-        df_filtered = data.filter_df(annotator, label)
+        filtered_detections = [
+            d
+            for d in data.detections
+            if (d.label == label and d.detector_info.name == annotator)
+        ]
 
         heatmap(
-            df=df_filtered,
+            detections=filtered_detections,
             ax=ax,
             bin_size=bin_size,
             time_range=date_range(data.start_datetime, data.end_datetime),
@@ -1240,7 +1167,7 @@ class PlotAccessor:
         ax: Axes | None
             Optional Axes to plot on; created automatically when omitted.
         annotator, label: str | list[str]
-            Selection, see :meth:`DetectionData.filter_df`.
+            Selection.
         **kwargs
             Additional styling options forwarded to ``ax.scatter``.
 
@@ -1248,16 +1175,22 @@ class PlotAccessor:
         ax = self._get_ax(ax)
         data = self._data
 
-        labels, annotators = get_labels_and_annotators(data.filter_df(annotator, label))
+        annotator = [annotator] if isinstance(annotator, str) else annotator
+        label = [label] if isinstance(label, str) else label
+        pairs = list(product(annotator, label))
 
-        for ann, lbl in zip(annotators, labels, strict=True):
-            df_filtered = data.filter_df(ann, lbl)
+        for i, (ann, lbl) in enumerate(pairs):
+            filtered_detections = [
+                d
+                for d in data.detections
+                if (d.label == lbl and d.detector_info.name == ann)
+            ]
 
-            if df_filtered.empty:
+            if not filtered_detections:
                 continue
 
             scatter(
-                df=df_filtered,
+                detections=filtered_detections,
                 ax=ax,
                 **kwargs,
             )
@@ -1281,18 +1214,22 @@ class PlotAccessor:
         ax: Axes | None
             Optional Axes to plot on; created automatically when omitted.
         annotator, label: str | list[str]
-            Selection, see :meth:`DetectionData.filter_df`.
+            Annotator and label selection.
         color: list[str] | None
             One color per label.
 
         """
         ax = self._get_ax(ax)
         data = self._data
-        df_filtered = data.filter_df(annotator, label)
+        filtered_detections = [
+            d
+            for d in data.detections
+            if (d.label == label or d.detector_info.name == annotator)
+        ]
 
         ax.set_xlim(data.start_datetime, data.end_datetime)
         result = timeline(
-            df=df_filtered,
+            detections=filtered_detections,
             ax=ax,
             color=color,
         )
@@ -1330,7 +1267,15 @@ class PlotAccessor:
         if not bin_size:
             msg = "'bin_size' missing for agreement plot."
             raise ValueError(msg)
-        df_filtered = self._data.filter_df(annotator, label)
+        annotator = [annotator] if isinstance(annotator, str) else annotator
+        label = [label] if isinstance(label, str) else label
+        filtered_detections = [
+            d
+            for d in self._data.detections
+            if (d.detector_info.name in annotator and d.label in label)
+        ]
         return self._tight_layout(
-            plot_annotator_agreement(df=get_count(df_filtered, bin_size), ax=ax),
+            plot_annotator_agreement(
+                df=get_count(filtered_detections, bin_size), ax=ax
+            ),
         )

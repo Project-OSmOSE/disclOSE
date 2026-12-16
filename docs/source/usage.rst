@@ -140,11 +140,11 @@ The ``DataFrame`` is available as ``data.df``, with convenient properties:
     data.coordinates = (48.39, -4.49)                 # (lat, lon) of the recorder
 
     subset = data.filter(annotator="annotator1", label="Buzz")  # new DetectionData
-    df = data.filter_df(annotator="annotator1", label="Buzz")   # plain DataFrame
 
-Annotators and labels are paired **element-wise**, not as a cross-product:
-``filter(["a1", "a2"], ["l1", "l2"])`` selects ``(a1, l1)`` and ``(a2, l2)``.
-A lone ``str`` is broadcast to the length of the other argument.
+Annotators and labels are combined as a **cross-product**, not paired element-wise:
+``filter(["a1", "a2"], ["l1", "l2"])`` selects every detection whose annotator is ``a1`` or ``a2``
+**and** whose label is ``l1`` or ``l2``, i.e. ``(a1, l1)``, ``(a1, l2)``, ``(a2, l1)`` and ``(a2, l2)``.
+Unknown annotators or labels are ignored; if nothing matches, the result contains no detections.
 
 .. _usage_effort:
 

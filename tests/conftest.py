@@ -2,10 +2,7 @@ import io
 import os
 from pathlib import Path
 
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
-os.environ.setdefault("MPLBACKEND", "Agg")
+from osekit.core.detection import Detection
 
 import numpy as np
 import pytest
@@ -20,7 +17,7 @@ from disclose.dataclass.detection_data import DetectionData
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import get_count
 
-SAMPLE = """dataset,filename,start_time,end_time,min_frequency,max_frequency,label,annotator,start_datetime,end_datetime,type,confidence
+SAMPLE = """dataset,filename,start_time,end_time,min_frequency,max_frequency,label,annotator,start_datetime,end_datetime,type,confidence_indicator_level
 sample_dataset,2025_01_25_06_20_00,0.0,10.0,0.0,72000.0,lbl2,ann2,2025-01-25T06:20:00.000+00:00,2025-01-25T06:20:10.000+00:00,WEAK,0.11
 sample_dataset,2025_01_25_06_20_00,3.46662989520132,4.02371759514617,7523.0,15257.0,lbl2,ann2,2025-01-25T06:20:03.466+00:00,2025-01-25T06:20:04.023+00:00,BOX,0.23
 sample_dataset,2025_01_25_06_20_00,0.0,10.0,0.0,72000.0,lbl1,ann2,2025-01-25T06:20:00.000+00:00,2025-01-25T06:20:10.000+00:00,WEAK,0.26
@@ -147,6 +144,11 @@ RECORDING_PLANNING_CSV = """start_recording,end_recording,start_deployment,end_d
 
 
 @pytest.fixture
+def sample_detections() -> list[Detection]:
+    return Detection.from_csv(io.StringIO(SAMPLE))
+
+
+@pytest.fixture
 def sample_df() -> DataFrame:
     df = read_csv(io.StringIO(SAMPLE), parse_dates=["start_datetime", "end_datetime"])
     return df.sort_values([
@@ -158,35 +160,38 @@ def sample_df() -> DataFrame:
 
 
 @pytest.fixture
-def sample_data_aplose(sample_csv_result: Path) -> DetectionData | list[DetectionData]:
+def sample_detection_data(
+    sample_csv_result: Path,
+) -> DetectionData | list[DetectionData]:
     config = {
         "detection_file": sample_csv_result,
         "filename_format": "%Y_%m_%d_%H_%M_%S",
-        "timebin_new": Timedelta(seconds=60),
     }
     return DetectionData.from_dict(config=config)
 
 
 @pytest.fixture
-def sample_df_counts(sample_df: DataFrame) -> DataFrame:
-    df_filtered = sample_df[
-        (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
+def sample_df_counts(sample_detections: list[Detection]) -> DataFrame:
+    det = [
+        d
+        for d in sample_detections
+        if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")
     ]
-    return get_count(df_filtered, Timedelta("10min"))
+    return get_count(det, Timedelta("10min"))
 
 
 @pytest.fixture
-def df_ann1_lbl1(sample_df: DataFrame) -> DataFrame:
+def det_ann1_lbl1(sample_detections: list[Detection]) -> list[Detection]:
     """Weak detections of a single annotator/label pair."""
-    return sample_df[
-        (sample_df["annotator"] == "ann1")
-        & (sample_df["label"] == "lbl1")
-        & (sample_df["type"] == "WEAK")
-    ].reset_index(drop=True)
+    return [
+        d
+        for d in sample_detections
+        if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")
+    ]
 
 
 @pytest.fixture
-def time_range(df_ann1_lbl1: DataFrame) -> DatetimeIndex:
+def time_range(det_ann1_lbl1: DataFrame) -> DatetimeIndex:
     return date_range("2025-01-25", "2025-01-27", freq="D", tz="UTC")
 
 
@@ -296,7 +301,7 @@ def effort(
 
     return RecordingEffort.from_config(
         config=config,
-        bin_size=Timedelta("1h"),
+        bin_size=Timedelta("1D"),
     )
 
 
