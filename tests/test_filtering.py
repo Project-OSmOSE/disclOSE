@@ -673,6 +673,33 @@ def test_union(sample_detections: list[Detection]) -> None:
     assert set([d.detector_info.name for d in det]) == {"ann1 ∪ ann2"}
 
 
+def test_intersection_and_union_select_expected_bins() -> None:
+    t0 = Timestamp("2025-01-25 06:20:00", tz="UTC")
+    step = Timedelta("10s")
+    # bin 0: both annotators, bin 1: ann1 only, bin 2: ann2 only
+    detections = [
+        Detection(
+            begin=t0 + i * step,
+            end=t0 + (i + 1) * step,
+            frequency_bounds=FrequencyBounds(0, 100),
+            metadata=DetectionMetaData(project="dataset"),
+            label="lbl1",
+            detector_info=DetectorInfo(name=annotator),
+            detection_type="WEAK",
+        )
+        for annotator, i in [("ann1", 0), ("ann2", 0), ("ann1", 1), ("ann2", 2)]
+    ]
+
+    # Both selections are made on the same list, which must be left untouched
+    union = intersection_or_union(detections, user_sel="union")
+    intersection = intersection_or_union(detections, user_sel="intersection")
+
+    assert [d.begin for d in union] == [t0, t0 + step, t0 + 2 * step]
+    assert [d.begin for d in intersection] == [t0]
+    assert [d.detector_info.name for d in detections] == ["ann1", "ann2"] * 2
+    assert {d.label for d in detections} == {"lbl1"}
+
+
 def test_all_user_sel_returns_original(sample_detections: list[Detection]) -> None:
     det = intersection_or_union(sample_detections, user_sel="all")
     assert len(det) == len(sample_detections)

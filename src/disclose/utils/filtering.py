@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import csv
 import datetime
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -851,7 +852,8 @@ def intersection_or_union(
     result = [d for d in detections if d.begin in selected_times]
 
     # Drop duplicates keeping one row per timebin
-    result = drop_duplicates(detections, "begin")
+    # (copied so that the input detections are left untouched)
+    result = deepcopy(drop_duplicates(result, "begin"))
 
     for d in result:
         d.detector_info.name = annotator_name
