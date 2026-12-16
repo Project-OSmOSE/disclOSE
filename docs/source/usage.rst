@@ -5,7 +5,8 @@
 
 **disclOSE** turns APLOSE-formatted detection files (automatic detections or manual annotations)
 into a :class:`~disclose.dataclass.detection_data.DetectionData` object,
-which wraps a pandas ``DataFrame`` and exposes filtering, reshaping, metrics and plots.
+which wraps a list of OSEkit `Detection <https://project-osmose.github.io/OSEkit/detection.html>`_ objects
+and exposes filtering, reshaping, metrics and plots.
 
 The typical workflow is:
 
@@ -123,7 +124,47 @@ The original time bin is stored in ``config.timebin_origin``.
 Inspecting and adjusting the data
 ---------------------------------
 
-The ``DataFrame`` is available as ``data.df``, with convenient properties:
+The detections are available as ``data.detections``, a ``list`` of OSEkit ``Detection`` objects sorted by begin time.
+The main attributes of a ``Detection`` are:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Attribute
+     - Content
+   * - ``begin`` / ``end`` / ``duration``
+     - Timestamps and duration of the detection.
+   * - ``label``
+     - Label of the detection.
+   * - ``type``
+     - ``"WEAK"``, ``"POINT"`` or ``"BOX"``.
+   * - ``detector_info.name``
+     - Annotator or detector.
+   * - ``frequency_bounds.min`` / ``frequency_bounds.max``
+     - Frequency range.
+   * - ``metadata.project`` / ``metadata.filename``
+     - Dataset and audio file.
+   * - ``confidence_indicator``
+     - Confidence of the annotator, or ``None``.
+
+.. code-block:: python
+
+    first = data.detections[0]
+    print(first.begin, first.end, first.label, first.detector_info.name)
+
+    # Custom selections are plain list comprehensions
+    long_detections = [d for d in data.detections if d.duration > Timedelta("10s")]
+
+If you need a table, build a pandas ``DataFrame`` from the detections:
+
+.. code-block:: python
+
+    from pandas import DataFrame
+
+    df = DataFrame([d.to_dict() for d in data.detections])
+
+``DetectionData`` also summarizes its detections with convenient properties:
 ``data.annotator``, ``data.label``, ``data.dataset``, ``data.start_datetime`` and ``data.end_datetime``
 (a single value is returned as a ``str``, several as a ``list[str]``).
 
@@ -134,6 +175,8 @@ The ``DataFrame`` is available as ``data.df``, with convenient properties:
     Use :meth:`~disclose.dataclass.detection_data.DetectionData.copy` to work on an independent instance.
 
 .. code-block:: python
+
+    from pandas import Timestamp
 
     data.change_tz("Europe/Paris")                    # convert all timestamps
     data.reshape(Timestamp("2022-07-08"), None)       # restrict the period (naive = data timezone)

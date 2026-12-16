@@ -156,43 +156,6 @@ def _prepare_annotator_vectors(
     return vec1, vec2, (annotator1, label1), (annotator2, label2)
 
 
-def get_detection_timestamps(
-    df: DataFrame,
-    *,
-    ref: tuple[str, str],
-    time: DatetimeIndex | None = None,
-    effort: RecordingEffort | None = None,
-) -> dict[str, list[Timestamp]]:
-    """Retrieve the timestamps classified as true_positive/false_positive/false_negative/true_negative/error.
-
-    Useful for verification purposes, e.g. inspecting the exact
-    false-positive timebins for a given annotator/label pair.
-
-    Parameters
-    ----------
-    df: DataFrame
-        APLOSE formatted detection DataFrame
-    ref: tuple[str, str]
-        Reference annotator/label pair
-    time: DatetimeIndex
-        DatetimeIndex from a specified beginning to end
-    effort: RecordingEffort
-        Recording effort period
-
-    Returns
-    -------
-    timestamps: dict[str, list[Timestamp]]
-        Lists of timestamps for each category: true_positive, false_positive,
-        false_negative, true_negative, error
-
-    """
-    timebin = get_max_duration(df)
-    df_count = get_count(df, timebin, time, effort)
-
-    vec1, vec2, _, _ = _prepare_annotator_vectors(df, df_count, ref)
-    return _get_classification_timestamps(vec1, vec2)
-
-
 def _compute_scores(
     confusion_matrix: dict[str, int],
 ) -> Scores:
