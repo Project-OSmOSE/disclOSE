@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 def build_time_vector(
     detections: list[Detection], bin_size: Timedelta
 ) -> DatetimeIndex:
-    """Build a time vector from a DataFrame and a frequency."""
+    """Build a time vector spanning the detections, with a step of ``bin_size``."""
     t1 = min(d.begin for d in detections).floor(bin_size)
     t2 = max(d.end for d in detections).ceil(bin_size)
     return date_range(start=t1, end=t2, freq=bin_size)
@@ -319,8 +319,8 @@ def get_count(
 ) -> DataFrame:
     """Count observations per label/annotator pair in time bins.
 
-    This function groups a DataFrame of events into uniform time bins and counts the
-    number of events for each (label, annotator) pair in each bin.
+    This function groups detections into uniform time bins and counts the
+    number of detections for each (label, annotator) pair in each bin.
 
     Parameters
     ----------
@@ -343,7 +343,7 @@ def get_count(
     Raises
     ------
     ValueError
-        If ``df`` is empty or the supplied recording effort contains no active bins.
+        If ``detections`` is empty or the supplied recording effort contains no active bins.
 
     """
     if not detections:

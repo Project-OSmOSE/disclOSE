@@ -1,4 +1,4 @@
-"""Functions used to filter APLOSE-formatted DataFrame."""
+"""Functions used to load, filter and reshape lists of OSEkit ``Detection``."""
 
 from __future__ import annotations
 
@@ -286,7 +286,7 @@ def get_max_duration(detections: list[Detection]) -> Timedelta | None:
 
 
 def get_dataset(detections: list[Detection]) -> str | list[str] | None:
-    """Return the sorted dataset name(s), or ``None`` when ``df`` is empty."""
+    """Return the sorted dataset name(s), or ``None`` when ``detections`` is empty."""
     if not detections:
         return None
     datasets = sorted(set([d.metadata.project for d in detections]))
@@ -331,13 +331,13 @@ def get_timezone(
     Parameters
     ----------
     detections: list[Detection]
-        APLOSE result Dataframe
+        ``Detection`` list.
 
     Returns
     -------
     pytz.tzinfo.BaseTzInfo | list[pytz.tzinfo.BaseTzInfo]
         The single canonical timezone if there is one, otherwise a list of
-        canonical timezones found in ``start_datetime``.
+        canonical timezones found in the detections.
 
     """
     timezones = {get_canonical_tz(d.begin.tzinfo) for d in detections}
@@ -432,7 +432,7 @@ def _create_result_detections(
     label: str,
     annotator: str,
 ) -> list[Detection]:
-    """Create a result DataFrame for one annotator-label combination."""
+    """Create the resulting detections for one annotator-label combination."""
     detections: list[Detection] = []
     for f, beg in zip(file_vector, start_datetime):
         detections.append(
@@ -529,7 +529,7 @@ def reshape_timebin(
     Parameters
     ----------
     detections: list[Detection]
-       ``Detection`` instance
+       ``Detection`` list.
     timebin_new: Timedelta
         The size of the new time bin.
     timestamp_audio: list[Timestamp]
@@ -538,8 +538,8 @@ def reshape_timebin(
 
     Returns
     -------
-    DataFrame
-        The reshaped DataFrame
+    list[Detection]
+        The reshaped detections.
 
     """
     if not detections:
@@ -628,8 +628,8 @@ def get_filename_timestamps(
     Returns
     -------
     list[Timestamp]
-        Parsed audio-file start time for each detection row, localized to the
-        DataFrame timezone when the parsed values are naive.
+        Sorted audio-file start times, localized to the detections'
+        timezone when the parsed values are naive.
 
     """
     tz = get_timezone(detections)
@@ -698,18 +698,18 @@ def add_weak_detection(
     datetime_format: str = TIMESTAMP_FORMAT_AUDIO_FILE,
     max_time: Timedelta | None = None,
     max_freq: float | None = None,
-) -> DataFrame:
-    """Add one weak detection per file/label/annotator to an APLOSE DataFrame.
+) -> list[Detection]:
+    """Add one weak detection per file/label/annotator to a ``Detection`` list.
 
-    The input is copied. Weak detections are added for file/label pairs that
-    already have at least one row in the input.
+    The input list is not modified. Weak detections are added for file/label
+    pairs that already have at least one detection in the input.
 
     Parameters
     ----------
     detections: list[Detection]
         ``Detection`` list.
     datetime_format: str
-        A string corresponding to the datetime format in the `filename` column
+        A string corresponding to the datetime format in the audio filenames
     max_time: Timedelta
         Size of the weak detections
     max_freq: float
@@ -717,8 +717,8 @@ def add_weak_detection(
 
     Returns
     -------
-    DataFrame
-        The original rows plus the generated weak detections.
+    list[Detection]
+        The original detections plus the generated weak detections.
 
     """
     det = detections.copy()
@@ -776,7 +776,7 @@ def intersection_or_union(
     detections: list[Detection],
     user_sel: str,
     effort: Any | None = None,
-) -> DataFrame:
+) -> list[Detection]:
     """Select time bins detected by all annotators or by at least one.
 
     At least two annotators are required for every selection. ``user_sel`` may
@@ -794,7 +794,7 @@ def intersection_or_union(
 
     Returns
     -------
-    DataFrame
+    list[Detection]
         Selected detections. For intersection/union, annotator, label, and
         dataset values identify the combined selection.
 
