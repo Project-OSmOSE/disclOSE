@@ -15,6 +15,7 @@ from osekit.core.detection import (
 from osekit.utils.timestamp import strptime_from_text
 from pandas import Series, Timedelta, Timestamp, to_datetime
 
+from disclose.dataclass.detection_config import DetectionConfig
 from disclose.utils.filtering import (
     ensure_no_invalid,
     filter_by_annotator,
@@ -32,6 +33,7 @@ from disclose.utils.filtering import (
     get_max_duration,
     get_timezone,
     intersection_or_union,
+    load_detections,
     update_legacy_dataframe,
     reshape_timebin,
     check_timestamp,
@@ -709,3 +711,26 @@ def test_parse_unique_timestamps_matches_rowwise_parsing() -> None:
 
     assert set(result) == set(expected)
     assert result == sorted(expected)
+
+
+# %% load_detections
+
+
+def test_load_detections_empty(monkeypatch) -> None:
+    monkeypatch.setattr(Detection, "from_csv", lambda _: [])
+
+    assert load_detections(DetectionConfig()) == []
+
+
+def test_load_detections_weak_only(
+    sample_csv_result: Path, sample_detections: list[Detection]
+) -> None:
+    config = DetectionConfig(
+        detection_file=sample_csv_result,
+        filename_format="%Y_%m_%d_%H_%M_%S",
+        type="WEAK",
+    )
+    result = load_detections(config)
+
+    assert {d.type for d in result} == {"WEAK"}
+    assert len(result) == len([d for d in sample_detections if d.type == "WEAK"])

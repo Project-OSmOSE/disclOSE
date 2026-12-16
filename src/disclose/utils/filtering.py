@@ -676,8 +676,7 @@ def load_detections(config: DetectionConfig) -> list[Detection]:
         return detections
 
     if config.type == "WEAK":
-        detections = filter_by_type(detections)
-    detections = filter_by_type(detections)
+        detections = filter_by_type(detections, "WEAK")
     detections = filter_by_time(detections, config.start_datetime, config.end_datetime)
     detections = filter_by_annotator(detections, annotator=config.annotator)
     detections = filter_by_label(detections, label=config.label)
