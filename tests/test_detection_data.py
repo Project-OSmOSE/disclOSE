@@ -53,7 +53,9 @@ def test_data_aplose_str(sample_detections: list[Detection]) -> None:
 
 def test_data_aplose_init(sample_detections: list[Detection]) -> None:
     data = DetectionData(sample_detections)
-    assert isinstance(data.detections, list) and all(isinstance(d, Detection) for d in data.detections)
+    assert isinstance(data.detections, list) and all(
+        isinstance(d, Detection) for d in data.detections
+    )
     assert sorted(data.annotator) == ["ann1", "ann2", "ann3", "ann4", "ann5", "ann6"]
     assert sorted(data.label) == ["lbl1", "lbl2", "lbl3"]
     assert data.dataset == "sample_dataset"
@@ -61,7 +63,9 @@ def test_data_aplose_init(sample_detections: list[Detection]) -> None:
     assert data.end_datetime == max(d.end for d in sample_detections)
 
 
-def test_config_inference_preserves_explicit_values(sample_detections: list[Detection]) -> None:
+def test_config_inference_preserves_explicit_values(
+    sample_detections: list[Detection],
+) -> None:
     explicit = {
         "annotator": "selected_annotator",
         "label": "selected_label",
@@ -80,7 +84,9 @@ def test_config_inference_preserves_explicit_values(sample_detections: list[Dete
         if f.name in explicit:
             assert getattr(data.config, f.name) == explicit[f.name], f.name
         else:
-            assert getattr(data.config, f.name) == getattr(default_config, f.name), f.name
+            assert getattr(data.config, f.name) == getattr(default_config, f.name), (
+                f.name
+            )
 
 
 @pytest.mark.parametrize(
@@ -105,7 +111,6 @@ def test_config_inference_preserves_explicit_values(sample_detections: list[Dete
         ),
     ],
 )
-
 def test_coordinates_setter(value: tuple, expected_msg: str | None) -> None:
     obj = DetectionData()
     if expected_msg is None:
@@ -117,13 +122,18 @@ def test_coordinates_setter(value: tuple, expected_msg: str | None) -> None:
 
 
 def test_filter_df_single_pair(
-        sample_detection_data: DetectionData,
-        sample_detections: list[Detection]
+    sample_detection_data: DetectionData, sample_detections: list[Detection]
 ) -> None:
-    filtered_detection_data = sample_detection_data.filter(annotator="ann1", label="lbl1")
+    filtered_detection_data = sample_detection_data.filter(
+        annotator="ann1", label="lbl1"
+    )
     assert filtered_detection_data.label == "lbl1"
     assert filtered_detection_data.annotator == "ann1"
-    expected = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+    expected = [
+        d
+        for d in sample_detections
+        if (d.label == "lbl1" and d.detector_info.name == "ann1")
+    ]
     assert all(x == y for x, y in zip(filtered_detection_data.detections, expected))
 
 
@@ -147,7 +157,9 @@ def test_change_tz(sample_detection_data: DetectionData) -> None:
 
 
 def test_filter_multiple_pairs(sample_detection_data: DetectionData) -> None:
-    filtered_data = sample_detection_data.filter(annotator=["ann1", "ann2"], label=["lbl1", "lbl2"])
+    filtered_data = sample_detection_data.filter(
+        annotator=["ann1", "ann2"], label=["lbl1", "lbl2"]
+    )
     assert filtered_data.label == ["lbl1", "lbl2"]
     assert filtered_data.annotator == ["ann1", "ann2"]
 
@@ -167,7 +179,9 @@ def test_set_ax_uses_2hour_locator(sample_detection_data: DetectionData) -> None
     assert locator._get_interval() == 2  # ruff: ignore[magic-value-comparison]
 
 
-def test_set_ax_percentage_uses_full_histogram_bin_size(sample_detection_data: DetectionData) -> None:
+def test_set_ax_percentage_uses_full_histogram_bin_size(
+    sample_detection_data: DetectionData,
+) -> None:
     for d in sample_detection_data.detections:
         d.end = d.begin + Timedelta("1h")
 
@@ -192,7 +206,9 @@ def test_set_ax_percentage_uses_full_histogram_bin_size(sample_detection_data: D
     plt.close(ax.figure)
 
 
-def test_set_ax_percentage_requires_histogram(sample_detection_data: DetectionData) -> None:
+def test_set_ax_percentage_requires_histogram(
+    sample_detection_data: DetectionData,
+) -> None:
     _, ax = plt.subplots()
 
     with pytest.raises(
@@ -412,7 +428,9 @@ def test_heatmap_wrong_bin(sample_detection_data: DetectionData) -> None:
         )
 
 
-def test_plot_histogram_missing_bin_size(monkeypatch, sample_detections: list[Detection]) -> None:
+def test_plot_histogram_missing_bin_size(
+    monkeypatch, sample_detections: list[Detection]
+) -> None:
     obj = DetectionData(sample_detections)
 
     monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_detections)
@@ -438,7 +456,9 @@ def test_plot_histogram_missing_bin_size(monkeypatch, sample_detections: list[De
         )
 
 
-def test_plot_agreement_missing_bin_size(monkeypatch, sample_detections: list[Detection]) -> None:
+def test_plot_agreement_missing_bin_size(
+    monkeypatch, sample_detections: list[Detection]
+) -> None:
     obj = DetectionData(sample_detections)
 
     monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_detections)
@@ -478,7 +498,11 @@ def test_from_dict(
     sample_detections: list[Detection],
 ) -> None:
     det_from_dict = DetectionData.from_dict(sample_dict).detections
-    det_expected = [d for d in sample_detections if (d.label == "ann1" and d.detector_info.name == "lbl1")]
+    det_expected = [
+        d
+        for d in sample_detections
+        if (d.label == "ann1" and d.detector_info.name == "lbl1")
+    ]
     assert all(x == y for x, y in zip(det_from_dict, det_expected))
 
 
@@ -510,8 +534,7 @@ def test_from_dict_concat(sample_dict: dict) -> None:
 
 
 def test_from_dict_no_concat(
-    sample_dict: dict,
-    sample_detections: list[Detection]
+    sample_dict: dict, sample_detections: list[Detection]
 ) -> None:
     data_expected = DetectionData.from_dict(sample_dict)
     start = data_expected.start_datetime
@@ -578,6 +601,7 @@ def test_concatenate_change_tz(sample_detections: list[Detection], caplog) -> No
 
 # %% overview
 
+
 def test_data_aplose_overview(sample_detection_data: DetectionData) -> None:
     expected = (
         DataFrame(
@@ -597,6 +621,7 @@ def test_data_aplose_overview(sample_detection_data: DetectionData) -> None:
 
 
 # %% detection_perf
+
 
 def test_detection_perf_multiple_timebins(sample_detections: list[Detection]) -> None:
     obj = DetectionData(sample_detections)
@@ -772,6 +797,7 @@ def test_reshape_valid_cases(
 
 # %%
 
+
 def test_get_locator_from_offset(monkeypatch) -> None:
     class FakeSecond:
         def __init__(self, interval) -> None:
@@ -813,6 +839,7 @@ def test_get_locator_from_offset_unsupported() -> None:
 
 
 # %% polar
+
 
 @pytest.mark.parametrize(
     ("features", "message"),
@@ -861,6 +888,7 @@ def test_polar_plot(sample_csv_result: Path, polar_ax: Axes) -> None:
 
 
 # %% scatter
+
 
 def test_scatter_plot(sample_csv_result: Path, recording_planning_csv: Path) -> None:
     config = {
@@ -931,7 +959,9 @@ def test_localize_uses_data_timezone(sample_detections: list[Detection]) -> None
     assert localized == Timestamp("2025-01-01 00:00:00", tz="Etc/GMT-7")
 
 
-def test_localize_several_timezones(sample_detections: list[Detection], monkeypatch) -> None:
+def test_localize_several_timezones(
+    sample_detections: list[Detection], monkeypatch
+) -> None:
     data = DetectionData(sample_detections)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.get_timezone",
@@ -957,6 +987,7 @@ def test_reshape_naive_bounds_with_several_timezones(
 
 
 # %% merge / copy / reshape / filter
+
 
 @pytest.mark.parametrize(
     ("coordinates", "expected"),
@@ -1004,7 +1035,9 @@ def test_copy_is_independent(sample_detection_data: DetectionData) -> None:
 
     assert clone is not sample_detection_data
     assert clone.detections is not sample_detection_data.detections
-    assert all(x == y for x, y in zip(clone.detections, sample_detection_data.detections))
+    assert all(
+        x == y for x, y in zip(clone.detections, sample_detection_data.detections)
+    )
     assert clone.config is not sample_detection_data.config
     assert clone.coordinates == (48.39, -4.49)
     assert clone.start_datetime == sample_detection_data.start_datetime
@@ -1034,10 +1067,14 @@ def test_reshape_empty_dataframe_is_noop() -> None:
 def test_reshape_without_bounds_is_noop(sample_detection_data: DetectionData) -> None:
     result = sample_detection_data.reshape()
     assert result is sample_detection_data
-    assert all(x == y for x, y in zip(sample_detection_data.detections, result.detections))
+    assert all(
+        x == y for x, y in zip(sample_detection_data.detections, result.detections)
+    )
 
 
-def test_filter_returns_independent_filtered_instance(sample_detection_data: DetectionData) -> None:
+def test_filter_returns_independent_filtered_instance(
+    sample_detection_data: DetectionData,
+) -> None:
     sample_detection_data.coordinates = (48.39, -4.49)
     filtered = sample_detection_data.filter("ann1", "lbl1")
     assert filtered is not sample_detection_data
@@ -1047,18 +1084,13 @@ def test_filter_returns_independent_filtered_instance(sample_detection_data: Det
     assert filtered.config == sample_detection_data.config
 
 
-def test_filter_multiple_pairs(sample_detection_data: DetectionData) -> None:
-    filtered = sample_detection_data.filter(["ann1", "ann2"], ["lbl1", "lbl2"])
-    pairs = set(zip(filtered.annotator, filtered.label, strict=True))
-    assert pairs == {("ann1", "lbl1"), ("ann2", "lbl2")}
-
-
 def test_filter_unknown_annotator(sample_detection_data: DetectionData) -> None:
     empty_detections = sample_detection_data.filter("nobody", "lbl1")
     assert empty_detections.detections == []
 
 
 # %% PlotAccessor
+
 
 @pytest.mark.parametrize("kind", ["histogram", "polar", "heatmap"])
 def test_plot_call_dispatches_to_method(
@@ -1118,14 +1150,24 @@ def test_coordinates_required_but_missing(
         sample_detection_data.plot._coordinates(None, required=True)
 
 
-def test_coordinates_not_required_returns_unset(sample_detection_data: DetectionData) -> None:
+def test_coordinates_not_required_returns_unset(
+    sample_detection_data: DetectionData,
+) -> None:
     assert sample_detection_data.plot._coordinates(None, required=False) == (
         None,
         None,
     )
 
 
-def test_coordinates_override_takes_precedence(sample_detection_data: DetectionData) -> None:
+def test_coordinates_override_takes_precedence(
+    sample_detection_data: DetectionData,
+) -> None:
     sample_detection_data.coordinates = (48.39, -4.49)
-    assert sample_detection_data.plot._coordinates((43.0, 5.0), required=True) == (43.0, 5.0)
-    assert sample_detection_data.plot._coordinates(None, required=True) == (48.39, -4.49)
+    assert sample_detection_data.plot._coordinates((43.0, 5.0), required=True) == (
+        43.0,
+        5.0,
+    )
+    assert sample_detection_data.plot._coordinates(None, required=True) == (
+        48.39,
+        -4.49,
+    )

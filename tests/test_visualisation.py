@@ -8,7 +8,6 @@ from pandas import (
     DataFrame,
     DatetimeIndex,
     Timedelta,
-    Timestamp,
     date_range,
 )
 from pandas.tseries import frequencies
@@ -131,7 +130,11 @@ def test_polar_returns_axes_and_mean_proportion(
     sample_detections: list[Detection],
     polar_ax: Axes,
 ) -> None:
-    det = [d for d in sample_detections if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")]
+    det = [
+        d
+        for d in sample_detections
+        if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")
+    ]
 
     ax, mean_prop = polar(det, ax=polar_ax)
 
@@ -146,7 +149,9 @@ def test_polar_returns_axes_and_mean_proportion(
     assert mean_prop.to_numpy() == pytest.approx(expected)
 
 
-def test_polar_bars_match_mean_proportion(sample_detections: list[Detection], polar_ax: Axes) -> None:
+def test_polar_bars_match_mean_proportion(
+    sample_detections: list[Detection], polar_ax: Axes
+) -> None:
     _, mean_prop = polar(sample_detections, ax=polar_ax)
 
     assert len(polar_ax.patches) == 24
@@ -176,19 +181,27 @@ def test_polar_title_plural(sample_detections: list[Detection], polar_ax: Axes) 
     assert polar_ax.get_title() == "lbl1  (2 days)"
 
 
-def test_polar_title_single_day(sample_detections: list[Detection], polar_ax: Axes) -> None:
-    one_day = [d for d in sample_detections if (d.begin.day == 25 and d.label == "lbl2")]
+def test_polar_title_single_day(
+    sample_detections: list[Detection], polar_ax: Axes
+) -> None:
+    one_day = [
+        d for d in sample_detections if (d.begin.day == 25 and d.label == "lbl2")
+    ]
     polar(one_day, ax=polar_ax)
     assert polar_ax.get_title() == "lbl2  (1 day)"
 
 
-def test_polar_forwards_kwargs_to_bar(sample_detections: list[Detection], polar_ax: Axes) -> None:
+def test_polar_forwards_kwargs_to_bar(
+    sample_detections: list[Detection], polar_ax: Axes
+) -> None:
     polar(sample_detections, ax=polar_ax, color="red", alpha=0.5)
 
     assert polar_ax.patches[0].get_facecolor() == to_rgba("red", 0.5)
 
 
-def test_polar_default_alpha_is_one(sample_detections: list[Detection], polar_ax: Axes) -> None:
+def test_polar_default_alpha_is_one(
+    sample_detections: list[Detection], polar_ax: Axes
+) -> None:
     polar(sample_detections, ax=polar_ax, color="red")
 
     assert polar_ax.patches[0].get_facecolor() == to_rgba("red", 1)
@@ -284,8 +297,14 @@ def test_heatmap_counts_all_detections(
 # %% timeline
 
 
-def test_timeline_one_scatter_per_label(ax: Axes, sample_detections: list[Detection]) -> None:
-    det = [d for d in sample_detections if (d.detector_info.name == "ann5" and d.label in ["lbl1", "lbl2"])]
+def test_timeline_one_scatter_per_label(
+    ax: Axes, sample_detections: list[Detection]
+) -> None:
+    det = [
+        d
+        for d in sample_detections
+        if (d.detector_info.name == "ann5" and d.label in ["lbl1", "lbl2"])
+    ]
     timeline(det, ax)
 
     assert len(ax.collections) == 2  # ruff: ignore[magic-value-comparison]
@@ -294,7 +313,11 @@ def test_timeline_one_scatter_per_label(ax: Axes, sample_detections: list[Detect
 
 
 def test_timeline_custom_colors(ax: Axes, sample_detections: list[Detection]) -> None:
-    det = [d for d in sample_detections if (d.detector_info.name == "ann5" and d.label in ["lbl1", "lbl2"])]
+    det = [
+        d
+        for d in sample_detections
+        if (d.detector_info.name == "ann5" and d.label in ["lbl1", "lbl2"])
+    ]
     timeline(det, ax, color=["red", "blue"])
 
     assert ax.collections[0].get_facecolor()[0].tolist() == list(to_rgba("red"))
@@ -309,9 +332,15 @@ def test_polar_creates_polar_axes_when_none(sample_detections: list[Detection]) 
     assert ax.name == "polar"
 
 
-def test_scatter_multiple_annotator_label_groups(ax: Axes, sample_detections: list[Detection]):
+def test_scatter_multiple_annotator_label_groups(
+    ax: Axes, sample_detections: list[Detection]
+):
     for ann, lbl in zip(["ann1", "ann2"], 2 * ["lbl1"]):
-        det_filtered = [d for d in sample_detections if (d.detector_info.name == ann and d.label == lbl)]
+        det_filtered = [
+            d
+            for d in sample_detections
+            if (d.detector_info.name == ann and d.label == lbl)
+        ]
         scatter(det_filtered, ax)
     update_legend(ax)
     assert len(ax.collections) == 2

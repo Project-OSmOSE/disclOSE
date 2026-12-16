@@ -7,7 +7,6 @@ from pandas import DataFrame, IntervalIndex, Series, Timedelta, Timestamp, date_
 from pandas.tseries import frequencies
 from pytz import timezone
 
-from disclose.dataclass.detection_data import DetectionData
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import (
     add_recording_period,
@@ -110,8 +109,14 @@ def test_get_sun_times_naive_timestamps(
 
 
 # %% get_count
-def test_get_count_basic(sample_detections: list[Detection], sample_df: DataFrame) -> None:
-    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+def test_get_count_basic(
+    sample_detections: list[Detection], sample_df: DataFrame
+) -> None:
+    detections = [
+        d
+        for d in sample_detections
+        if (d.label == "lbl1" and d.detector_info.name == "ann1")
+    ]
     result = get_count(detections, bin_size=Timedelta("1min"))
     expected = sample_df[
         (sample_df["annotator"] == "ann1") & (sample_df["label"] == "lbl1")
@@ -128,8 +133,14 @@ def test_get_count_basic(sample_detections: list[Detection], sample_df: DataFram
     assert sum(result["lbl1-ann1"].tolist()) == len(expected)
 
 
-def test_get_count_multiple_annotators(sample_detections: list[Detection], sample_df: DataFrame) -> None:
-    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name in ["ann1", "ann2"])]
+def test_get_count_multiple_annotators(
+    sample_detections: list[Detection], sample_df: DataFrame
+) -> None:
+    detections = [
+        d
+        for d in sample_detections
+        if (d.label == "lbl1" and d.detector_info.name in ["ann1", "ann2"])
+    ]
     result = get_count(detections, bin_size=Timedelta("1D"))
     expected = sample_df[
         (sample_df["annotator"].isin(["ann1", "ann2"])) & (sample_df["label"] == "lbl1")
@@ -140,8 +151,14 @@ def test_get_count_multiple_annotators(sample_detections: list[Detection], sampl
     assert result["lbl1-ann2"].sum() == len(expected[expected["annotator"] == "ann2"])
 
 
-def test_get_count_multiple_labels(sample_detections: list[Detection], sample_df: DataFrame) -> None:
-    detections = [d for d in sample_detections if (d.label in ["lbl1", "lbl2", "lbl3"] and d.detector_info.name == "ann5")]
+def test_get_count_multiple_labels(
+    sample_detections: list[Detection], sample_df: DataFrame
+) -> None:
+    detections = [
+        d
+        for d in sample_detections
+        if (d.label in ["lbl1", "lbl2", "lbl3"] and d.detector_info.name == "ann5")
+    ]
     result = get_count(detections, bin_size=Timedelta("1day"))
     expected = sample_df[
         (sample_df["annotator"] == "ann5")
@@ -154,11 +171,12 @@ def test_get_count_multiple_labels(sample_detections: list[Detection], sample_df
     assert result["lbl3-ann5"].sum() == len(expected[expected["label"] == "lbl3"])
 
 
-def test_get_count_multiple_labels_annotators(sample_detections: list[Detection], sample_df: DataFrame) -> None:
+def test_get_count_multiple_labels_annotators(
+    sample_detections: list[Detection], sample_df: DataFrame
+) -> None:
     pairs = {("ann1", "lbl1"), ("ann2", "lbl2")}
     detections = [
-        d for d in sample_detections
-        if (d.detector_info.name, d.label) in pairs
+        d for d in sample_detections if (d.detector_info.name, d.label) in pairs
     ]
 
     result = get_count(detections, bin_size=Timedelta("1day"))
@@ -198,8 +216,14 @@ def _make_effort(
     return RecordingEffort(counts=counts, timebin_origin=origin)
 
 
-def test_get_count_with_effort_restricts_to_active_bins(sample_detections: list[Detection]) -> None:
-    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+def test_get_count_with_effort_restricts_to_active_bins(
+    sample_detections: list[Detection],
+) -> None:
+    detections = [
+        d
+        for d in sample_detections
+        if (d.label == "lbl1" and d.detector_info.name == "ann1")
+    ]
     bin = get_max_duration(detections)
     start = min(d.begin for d in detections)
     stop = start + Timedelta("1min")
@@ -217,8 +241,14 @@ def test_get_count_with_effort_restricts_to_active_bins(sample_detections: list[
     assert result.index.max() < stop
 
 
-def test_get_count_with_effort_all_zero_raises(sample_detections: list[Detection]) -> None:
-    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+def test_get_count_with_effort_all_zero_raises(
+    sample_detections: list[Detection],
+) -> None:
+    detections = [
+        d
+        for d in sample_detections
+        if (d.label == "lbl1" and d.detector_info.name == "ann1")
+    ]
 
     start = min(d.begin for d in detections)
     stop = start + Timedelta("1min")
@@ -235,8 +265,14 @@ def test_get_count_with_effort_all_zero_raises(sample_detections: list[Detection
         get_count(detections, bin_size=Timedelta("1h"), effort=effort)
 
 
-def test_get_count_with_effort_matches_full_coverage(sample_detections: list[Detection], sample_df: DataFrame) -> None:
-    detections = [d for d in sample_detections if (d.label == "lbl1" and d.detector_info.name == "ann1")]
+def test_get_count_with_effort_matches_full_coverage(
+    sample_detections: list[Detection], sample_df: DataFrame
+) -> None:
+    detections = [
+        d
+        for d in sample_detections
+        if (d.label == "lbl1" and d.detector_info.name == "ann1")
+    ]
 
     bin = get_max_duration(detections)
     start = min(d.begin for d in detections)
@@ -257,6 +293,7 @@ def test_get_count_with_effort_matches_full_coverage(sample_detections: list[Det
         result_with_effort["lbl1-ann1"].sum()
         == result_without_effort["lbl1-ann1"].sum()
     )
+
 
 # %% localize_timestamps
 
@@ -418,6 +455,7 @@ def test_timedelta_to_str(td, expected) -> None:
 
 # %% add_weak_detection
 
+
 def test_add_wd(sample_detections: list[Detection]) -> None:
     det_only_sd = [d for d in sample_detections if d.type == "BOX"]
     add_weak_detection(
@@ -427,6 +465,7 @@ def test_add_wd(sample_detections: list[Detection]) -> None:
 
 
 # %% add_season_period
+
 
 def test_add_season_valid() -> None:
     _, ax = plt.subplots()

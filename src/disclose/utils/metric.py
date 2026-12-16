@@ -135,7 +135,11 @@ def _prepare_annotator_vectors(
     labels = get_labels(detections)
 
     annotator1, label1 = ref
-    detections1 = [d for d in detections if (d.detector_info.name == annotator1 and d.label == label1)]
+    detections1 = [
+        d
+        for d in detections
+        if (d.detector_info.name == annotator1 and d.label == label1)
+    ]
     if not detections1:
         msg = f"No detection found for {annotator1}/{label1}"
         raise ValueError(msg)
@@ -305,7 +309,9 @@ def detection_perf(
     timebin = get_max_duration(detections)
     df_count = get_count(detections, timebin, time, effort)
 
-    vec1, vec2, selection1, selection2 = _prepare_annotator_vectors(detections, df_count, ref)
+    vec1, vec2, selection1, selection2 = _prepare_annotator_vectors(
+        detections, df_count, ref
+    )
 
     classification = _get_classification_timestamps(vec1, vec2)
     confusion_matrix = _compute_confusion_matrix(classification)

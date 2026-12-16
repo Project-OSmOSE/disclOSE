@@ -5,21 +5,23 @@ from __future__ import annotations
 import bisect
 import csv
 import datetime
-from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytz
 from osekit.config import TIMESTAMP_FORMAT_AUDIO_FILE
-from osekit.core.detection import Detection, DetectionMetaData, FrequencyBounds, DetectorInfo
-from osekit.utils.timestamp import strftime_osmose_format, strptime_from_text
+from osekit.core.detection import (
+    Detection,
+    DetectionMetaData,
+    FrequencyBounds,
+    DetectorInfo,
+)
+from osekit.utils.timestamp import strptime_from_text
 from pandas import (
     DataFrame,
     Index,
-    Series,
     Timedelta,
     Timestamp,
-    concat,
     read_csv,
     to_datetime,
 )
@@ -241,15 +243,14 @@ def update_legacy_dataframe(file: Path, rows: int | None = None) -> DataFrame:
 
 
 def drop_duplicates(
-    detections: list[Detection],
-    subset: str | list[str]
+    detections: list[Detection], subset: str | list[str]
 ) -> list[Detection]:
     """Return unique ``Detection`` list based on provided subset(s)."""
     subset = [subset] if isinstance(subset, str) else subset
-    key = lambda d: tuple(getattr(d, attr) for attr in subset)
     unique: dict[tuple, Detection] = {}
     for d in detections:
-        unique.setdefault(key(d), d)
+        key = tuple(getattr(d, attr) for attr in subset)
+        unique.setdefault(key, d)
     return list(unique.values())
 
 
@@ -345,7 +346,9 @@ def get_timezone(
     return list(timezones)
 
 
-def check_timestamp(detections: list[Detection], timestamp_audio: list[Timestamp] | None) -> None:
+def check_timestamp(
+    detections: list[Detection], timestamp_audio: list[Timestamp] | None
+) -> None:
     """Check that audio-start timestamps are provided and match the row count.
 
     Parameters
@@ -429,7 +432,7 @@ def _create_result_detections(
     annotator: str,
 ) -> list[Detection]:
     """Create a result DataFrame for one annotator-label combination."""
-    detections : list[Detection] = []
+    detections: list[Detection] = []
     for f, beg in zip(file_vector, start_datetime):
         detections.append(
             Detection(
@@ -443,6 +446,7 @@ def _create_result_detections(
             )
         )
     return detections
+
 
 def _normalize_timezones(detections: list[Detection]) -> list[Detection]:
     """Convert all timestamps to UTC if multiple timezones are present."""
@@ -465,9 +469,11 @@ def _process_detection_combination(
 ) -> list[Detection] | None:
     """Process detections for one annotator-label-dataset combination."""
     detections_subset = [
-        d for d in detections if (d.detector_info.name == annotator) &
-                                 (d.label == label) &
-                                 (d.metadata.project == dataset)
+        d
+        for d in detections
+        if (d.detector_info.name == annotator)
+        & (d.label == label)
+        & (d.metadata.project == dataset)
     ]
 
     if not detections_subset:
@@ -596,7 +602,9 @@ def parse_timestamp(values: list[str], datetime_template: str) -> list[Timestamp
     parsed = []
     for value in values:
         try:
-            parsed.append(strptime_from_text(value, datetime_template=datetime_template))
+            parsed.append(
+                strptime_from_text(value, datetime_template=datetime_template)
+            )
         except Exception:
             raise ValueError(
                 f"Failed to parse {value!r} with template {datetime_template!r}"
@@ -604,7 +612,9 @@ def parse_timestamp(values: list[str], datetime_template: str) -> list[Timestamp
     return sorted(parsed)
 
 
-def get_filename_timestamps(detections: list[Detection], date_parser: str) -> list[Timestamp]:
+def get_filename_timestamps(
+    detections: list[Detection], date_parser: str
+) -> list[Timestamp]:
     """Parse audio-file start timestamps from each detection's filename.
 
     Parameters
@@ -623,8 +633,7 @@ def get_filename_timestamps(detections: list[Detection], date_parser: str) -> li
     """
     tz = get_timezone(detections)
     timestamps = parse_timestamp(
-        values=[d.metadata.filename for d in detections],
-        datetime_template=date_parser
+        values=[d.metadata.filename for d in detections], datetime_template=date_parser
     )
 
     if all(t.tz is None for t in timestamps):
@@ -727,10 +736,16 @@ def add_weak_detection(
 
     for ant in annotators:
         for lbl in labels:
-            filtered_det = [d for d in det if (d.label == lbl and d.detector_info.name == ant)]
+            filtered_det = [
+                d for d in det if (d.label == lbl and d.detector_info.name == ant)
+            ]
             filenames = set(d.metadata.filename for d in filtered_det)
             for f in filenames:
-                test = [d.type for d in filtered_det if (d.metadata.filename == f and d.label == lbl)]
+                test = [
+                    d.type
+                    for d in filtered_det
+                    if (d.metadata.filename == f and d.label == lbl)
+                ]
                 if len(test) > 0:
                     start_datetime = strptime_from_text(
                         text=f,

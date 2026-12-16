@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from itertools import cycle, islice
 from typing import TYPE_CHECKING, Any
 
@@ -33,9 +32,9 @@ from disclose.utils.core import (
     timedelta_to_str,
 )
 from disclose.utils.filtering import (
-    filter_by_annotator,
     get_labels,
-    get_max_duration, get_annotators,
+    get_max_duration,
+    get_annotators,
 )
 
 if TYPE_CHECKING:
@@ -227,7 +226,8 @@ def scatter(
     )
 
     detect_time_dec = [
-        ts.begin.hour + ts.begin.minute / 60 + ts.begin.second / 3600 for ts in detections
+        ts.begin.hour + ts.begin.minute / 60 + ts.begin.second / 3600
+        for ts in detections
     ]
 
     kwargs.setdefault("marker", "x")
@@ -329,10 +329,13 @@ def overview(detections: list[Detection]) -> DataFrame:
         Counts indexed by label and with one column per annotator.
 
     """
-    df = DataFrame([{
-        "annotator": d.detector_info.name,
-        "label": d.label,
-    } for d in detections])
+    df = DataFrame([
+        {
+            "annotator": d.detector_info.name,
+            "label": d.label,
+        }
+        for d in detections
+    ])
 
     return df.groupby(["label", "annotator"]).size().unstack(fill_value=0)
 
@@ -450,7 +453,11 @@ def timeline(
 
     for annotator in annotators:
         for i, label in enumerate(labels):
-            time_det = [d.begin for d in detections if (d.label == label and d.detector_info.name == annotator)]
+            time_det = [
+                d.begin
+                for d in detections
+                if (d.label == label and d.detector_info.name == annotator)
+            ]
 
             if not time_det:
                 continue

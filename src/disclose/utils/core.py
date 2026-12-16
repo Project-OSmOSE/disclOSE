@@ -30,7 +30,9 @@ if TYPE_CHECKING:
     import matplotlib.pyplot as plt
 
 
-def build_time_vector(detections: list[Detection], bin_size: Timedelta) -> DatetimeIndex:
+def build_time_vector(
+    detections: list[Detection], bin_size: Timedelta
+) -> DatetimeIndex:
     """Build a time vector from a DataFrame and a frequency."""
     t1 = min(d.begin for d in detections).floor(bin_size)
     t2 = max(d.end for d in detections).ceil(bin_size)
@@ -362,9 +364,15 @@ def get_count(
         bins = DatetimeIndex(sorted(set(active_starts) | set(active_ends)))
 
         # Restrict events to the active window span (cheap pre-filter)
-        detections = [d for d in detections if (d.begin >= active_starts.min() and d.begin < active_ends.max())]
+        detections = [
+            d
+            for d in detections
+            if (d.begin >= active_starts.min() and d.begin < active_ends.max())
+        ]
     else:
-        datetime_list = [d.begin for d in detections] if time is None else time.to_list()
+        datetime_list = (
+            [d.begin for d in detections] if time is None else time.to_list()
+        )
 
         bins, bin_size = get_time_range_and_bin_size(datetime_list, bin_size)
         active_starts = bins[:-1]
@@ -373,8 +381,11 @@ def get_count(
     annotators = [d.detector_info.name for d in detections]
 
     series_list = [
-        [d.begin for d in detections
-         if d.label == label and d.detector_info.name == annotator]
+        [
+            d.begin
+            for d in detections
+            if d.label == label and d.detector_info.name == annotator
+        ]
         for label, annotator in zip(labels, annotators, strict=False)
     ]
 

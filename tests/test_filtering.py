@@ -6,12 +6,16 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import pytz
-from osekit.core.detection import Detection, DetectorInfo, DetectionMetaData, FrequencyBounds
+from osekit.core.detection import (
+    Detection,
+    DetectorInfo,
+    DetectionMetaData,
+    FrequencyBounds,
+)
 from osekit.utils.timestamp import strptime_from_text
-from pandas import DataFrame, Series, Timedelta, Timestamp, concat, to_datetime
+from pandas import Series, Timedelta, Timestamp, to_datetime
 
 from disclose.utils.filtering import (
-    _normalize_timezones,
     ensure_no_invalid,
     filter_by_annotator,
     filter_by_confidence,
@@ -29,7 +33,9 @@ from disclose.utils.filtering import (
     get_timezone,
     intersection_or_union,
     update_legacy_dataframe,
-    reshape_timebin, check_timestamp, parse_timestamp,
+    reshape_timebin,
+    check_timestamp,
+    parse_timestamp,
 )
 
 # %% find delimiter
@@ -166,7 +172,9 @@ def test_filter_by_annotator_invalid(sample_detections: list[Detection]) -> None
         filter_by_annotator(sample_detections, "BbJuni")
 
 
-def test_filter_by_annotator_empty_annotator(sample_detections: list[Detection]) -> None:
+def test_filter_by_annotator_empty_annotator(
+    sample_detections: list[Detection],
+) -> None:
     det = filter_by_annotator(sample_detections, None)
     assert det == sample_detections
 
@@ -245,6 +253,7 @@ def test_filter_by_freq_out_of_range(sample_detections: list[Detection], f_min, 
 
 # %% filter_by_confidence
 
+
 def test_filter_by_confidence_valid(sample_detections: list[Detection]) -> None:
     det = filter_by_confidence(sample_detections, 0.5)
     assert all(d.confidence >= 0.5 for d in det)
@@ -275,11 +284,15 @@ def test_filter_by_confidence_empty(sample_detections: list[Detection]) -> None:
         ),
     ],
 )
-def test_filter_by_confidence_wrong_value(sample_detections: list[Detection], conf, expected_msg):
+def test_filter_by_confidence_wrong_value(
+    sample_detections: list[Detection], conf, expected_msg
+):
     with pytest.raises(ValueError, match=expected_msg):
         filter_by_confidence(sample_detections, conf)
 
+
 # %% filter_weak_strong_detection
+
 
 def test_filter_weak_only(sample_detections: list[Detection]) -> None:
     det = filter_by_type(sample_detections, "WEAK")
@@ -291,7 +304,9 @@ def test_filter_weak_none(sample_detections: list[Detection]) -> None:
     assert det == sample_detections
 
 
-def test_filter_weak_only_invalid(sample_detections: list[Detection], wrong: str = "bbjuni") -> None:
+def test_filter_weak_only_invalid(
+    sample_detections: list[Detection], wrong: str = "bbjuni"
+) -> None:
     with pytest.raises(ValueError, match=f"Unsupported type '{wrong}'"):
         filter_by_type(sample_detections, wrong)
 
@@ -300,7 +315,9 @@ def test_filter_weak_empty(sample_detections: list[Detection]) -> None:
     det = [d for d in sample_detections if d.type != "BOX"]
     assert filter_by_type(det, "BOX") == []
 
+
 # %% get functions
+
 
 def test_get_annotators(sample_detections: list[Detection]) -> None:
     annotators = set(get_annotators(sample_detections))
@@ -315,11 +332,15 @@ def test_get_labels(sample_detections: list[Detection]) -> None:
 
 
 def test_get_max_freq(sample_detections: list[Detection]) -> None:
-    assert get_max_freq(sample_detections) == max(d.frequency_bounds.max for d in sample_detections)
+    assert get_max_freq(sample_detections) == max(
+        d.frequency_bounds.max for d in sample_detections
+    )
 
 
 def test_get_max_time(sample_detections: list[Detection]) -> None:
-    assert get_max_duration(sample_detections) == max(d.duration for d in sample_detections)
+    assert get_max_duration(sample_detections) == max(
+        d.duration for d in sample_detections
+    )
 
 
 def test_get_dataset(sample_detections: list[Detection]) -> None:
@@ -359,13 +380,15 @@ def test_get_timezone_several(sample_detections: list[Detection]) -> None:
     det = sample_detections.copy()
     det.append(
         Detection(
-        begin=Timestamp("2025-01-27 06:00:00+07:00"),
-        end=Timestamp("2025-01-28 06:00:00+07:00"),
-        frequency_bounds=FrequencyBounds(100, 200),
-        metadata=DetectionMetaData(project="dataset", filename="2025_01_26_06_20_00"),
-        label="label",
-        detector_info=DetectorInfo(name="annotator"),
-        detection_type="WEAK",
+            begin=Timestamp("2025-01-27 06:00:00+07:00"),
+            end=Timestamp("2025-01-28 06:00:00+07:00"),
+            frequency_bounds=FrequencyBounds(100, 200),
+            metadata=DetectionMetaData(
+                project="dataset", filename="2025_01_26_06_20_00"
+            ),
+            label="label",
+            detector_info=DetectorInfo(name="annotator"),
+            detection_type="WEAK",
         )
     )
     tz = get_timezone(det)
@@ -375,6 +398,7 @@ def test_get_timezone_several(sample_detections: list[Detection]) -> None:
 
 
 # %% normalize_timezone
+
 
 def test_normalize_timezone(sample_detections: list[Detection]) -> None:
     sample1 = sample_detections[:10]
@@ -398,15 +422,24 @@ def test_normalize_timezone(sample_detections: list[Detection]) -> None:
 def test_update_legacy_dataframe(tmp_path: Path) -> None:
     csv_file = tmp_path / "test.csv"
 
-    txt = \
-        "start_datetime,end_datetime,start_frequency,end_frequency,annotation,is_box,score\n"\
-        "2025-01-01 12:00:00,2025-01-01 12:05:00,0,100,whale,0,.55\n"\
+    txt = (
+        "start_datetime,end_datetime,start_frequency,end_frequency,annotation,is_box,score\n"
+        "2025-01-01 12:00:00,2025-01-01 12:05:00,0,100,whale,0,.55\n"
         "2025-01-01 13:00:00,2025-01-01 13:05:00,55,80,dolphin,1,.8"
+    )
 
     csv_file.write_text(txt)
     det = update_legacy_dataframe(csv_file)
 
-    assert list(det.columns) == ['start_datetime', 'end_datetime', 'min_frequency', 'max_frequency', 'label', 'type', 'confidence']
+    assert list(det.columns) == [
+        "start_datetime",
+        "end_datetime",
+        "min_frequency",
+        "max_frequency",
+        "label",
+        "type",
+        "confidence",
+    ]
     assert len(det) == len(txt.split("\n")) - 1
 
 
@@ -447,7 +480,9 @@ def test_read_dataframe_nrows(tmp_path: Path) -> None:
     assert len(det) == 1
     assert det.iloc[0]["label"] in {"whale", "dolphin"}
 
+
 # %% check_timestamp
+
 
 def test_check_timestamp_none(sample_detections: list[Detection]) -> None:
     with pytest.raises(ValueError, match="`timestamp_wav` is empty"):
@@ -469,6 +504,7 @@ def test_check_timestamp_wrong_length(sample_detections: list[Detection]) -> Non
 
 # %% reshape_timebin
 
+
 def test_no_timebin_returns_original(sample_detections: list[Detection]) -> None:
     det = reshape_timebin(sample_detections, timebin_new=None, timestamp_audio=None)
     assert det == sample_detections
@@ -489,9 +525,14 @@ def test_no_timebin_several_tz(sample_detections: list[Detection]) -> None:
     sample_detections.append(Detection.from_dict(new_row))
 
     timestamp_wav = [
-        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(pytz.UTC) for d in sample_detections
+        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(
+            pytz.UTC
+        )
+        for d in sample_detections
     ]
-    det = reshape_timebin(sample_detections, timestamp_audio=timestamp_wav, timebin_new=None)
+    det = reshape_timebin(
+        sample_detections, timestamp_audio=timestamp_wav, timebin_new=None
+    )
     assert det == sample_detections
 
 
@@ -499,7 +540,8 @@ def test_no_timebin_original_timebin(sample_detections: list[Detection]) -> None
     tz = get_timezone(sample_detections)
 
     timestamp_wav = [
-        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz) for d in sample_detections
+        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz)
+        for d in sample_detections
     ]
 
     det = reshape_timebin(
@@ -510,13 +552,16 @@ def test_no_timebin_original_timebin(sample_detections: list[Detection]) -> None
 
     assert set(d.duration for d in det) == {Timedelta("1min")}
     assert set(d.type for d in det) == {"WEAK"}
-    assert {(d.frequency_bounds.min, d.frequency_bounds.max) for d in det} == {(0, 72_000)}
+    assert {(d.frequency_bounds.min, d.frequency_bounds.max) for d in det} == {
+        (0, 72_000)
+    }
 
 
 def test_simple_reshape_hourly(sample_detections: list[Detection]) -> None:
     tz = get_timezone(sample_detections)
     timestamp_wav = [
-        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz) for d in sample_detections
+        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz)
+        for d in sample_detections
     ]
 
     det = reshape_timebin(
@@ -527,15 +572,20 @@ def test_simple_reshape_hourly(sample_detections: list[Detection]) -> None:
 
     assert det != []
     assert set(d.duration for d in det) == {Timedelta("1h")}
-    assert {(d.frequency_bounds.min, d.frequency_bounds.max) for d in det} == {(0, 72_000)}
+    assert {(d.frequency_bounds.min, d.frequency_bounds.max) for d in det} == {
+        (0, 72_000)
+    }
     assert set(d.label for d in det) == set(get_labels(sample_detections))
-    assert set(d.detector_info.name for d in det) == set(get_annotators(sample_detections))
+    assert set(d.detector_info.name for d in det) == set(
+        get_annotators(sample_detections)
+    )
 
 
 def test_reshape_daily_multiple_bins(sample_detections: list[Detection]) -> None:
     tz = get_timezone(sample_detections)
     timestamp_wav = [
-        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz) for d in sample_detections
+        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz)
+        for d in sample_detections
     ]
 
     det = reshape_timebin(
@@ -546,18 +596,23 @@ def test_reshape_daily_multiple_bins(sample_detections: list[Detection]) -> None
 
     assert det != []
     assert set(d.duration for d in det) == {Timedelta("1D")}
-    assert {(d.frequency_bounds.min, d.frequency_bounds.max) for d in det} == {(0, 72_000)}
-    assert min(d.begin for d in det) == min(d.begin for d in sample_detections).floor("D")
+    assert {(d.frequency_bounds.min, d.frequency_bounds.max) for d in det} == {
+        (0, 72_000)
+    }
+    assert min(d.begin for d in det) == min(d.begin for d in sample_detections).floor(
+        "D"
+    )
     assert max(d.end for d in det) == max(d.end for d in sample_detections).ceil("D")
 
 
 def test_empty_result_when_no_matching(sample_detections: list[Detection]) -> None:
     tz = get_timezone(sample_detections)
     timestamp_wav = [
-        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz) for d in sample_detections
+        to_datetime(d.metadata.filename, format="%Y_%m_%d_%H_%M_%S").tz_localize(tz)
+        for d in sample_detections
     ]
 
-    det =reshape_timebin(
+    det = reshape_timebin(
         [],
         timestamp_audio=timestamp_wav,
         timebin_new=Timedelta(hours=1),
@@ -635,7 +690,9 @@ def test_not_enough_annotators_raises(sample_detections: list[Detection]) -> Non
         intersection_or_union(det, user_sel="intersection")
 
 
-def test_intersection_or_union_single_annotator_raises(sample_detections: list[Detection]) -> None:
+def test_intersection_or_union_single_annotator_raises(
+    sample_detections: list[Detection],
+) -> None:
     det = [d for d in sample_detections if d.detector_info.name == "ann1"]
     with pytest.raises(ValueError, match="Not enough annotators"):
         intersection_or_union(det, user_sel="union")

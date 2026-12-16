@@ -20,8 +20,13 @@ from numpy import (
     sqrt,
     zeros,
 )
-from osekit.core.detection import Detection, DetectionMetaData, DetectorInfo, FrequencyBounds
-from osekit.utils.timestamp import strftime_osmose_format, strptime_from_text
+from osekit.core.detection import (
+    Detection,
+    DetectionMetaData,
+    DetectorInfo,
+    FrequencyBounds,
+)
+from osekit.utils.timestamp import strptime_from_text
 from pandas import (
     DataFrame,
     Series,
@@ -39,7 +44,6 @@ from scipy import stats
 from sklearn import mixture
 from tqdm import tqdm
 
-from disclose.dataclass.detection_config import DetectionConfig
 from disclose.utils.filtering import find_delimiter, parse_timestamp
 from disclose.utils.visualisation import set_dynamic_ylim
 
@@ -51,7 +55,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def pod2aplose(
+def pod2detection(
     df: DataFrame,
     tz: pytz.timezone | None = None,
     *,
@@ -59,7 +63,7 @@ def pod2aplose(
     label: str,
     annotator: str,
     bin_size: Timedelta,
-) -> DataFrame:
+) -> list[Detection]:
     """Format PODs DataFrame to match an APLOSE format.
 
     Parameters
@@ -94,12 +98,10 @@ def pod2aplose(
             Detection(
                 begin=dt.floor(bin_size),
                 end=dt.floor(bin_size) + bin_size,
-                frequency_bounds=FrequencyBounds(0,0),
+                frequency_bounds=FrequencyBounds(0, 0),
                 label=label,
-                metadata=DetectionMetaData(
-                    project=dataset_name,
-                    filename=dt),
-                detector_info=DetectorInfo(name=dataset_name),
+                metadata=DetectionMetaData(project=dataset_name, filename=dt),
+                detector_info=DetectorInfo(name=annotator),
                 detection_type="WEAK",
             )
         )

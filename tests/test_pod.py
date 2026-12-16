@@ -1,6 +1,6 @@
 """FPOD/ CPOD processing functions tests."""
+
 import logging
-from datetime import tzinfo
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,9 +10,10 @@ from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from numpy import allclose, array, exp
+from osekit.core.detection import Detection, FrequencyBounds
 from pandas import DataFrame, Series, Timedelta, Timestamp
+from scipy.stats import norm
 
-from disclose.dataclass.detection_config import DetectionConfig
 from disclose.dataclass.detection_data import DetectionData
 
 from disclose.utils.pod import (
@@ -31,7 +32,7 @@ from disclose.utils.pod import (
     percent_barplot,
     percent_calc,
     plot_gmm_ici,
-    pod2aplose,
+    pod2detection,
     process_feeding_buzz_threshold,
     process_timelost,
 )
@@ -52,53 +53,97 @@ CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,64358756,40296440,9840,98,1
 CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,64358756,40306520,10080,98,11,121,256,33,33,34,33,3,76,76,92,96,4,1,10,2,1,0,19
 """
 
-TIMELOST = """File	podN,ChunkEnd,Minute,Temp,Angle,MinutesON,NBHF_DPM,DPM,Nfiltered/m,kHz_continuous_noise,NBHFclx,DOL_DPM,DOLclx,SONAR_DPM,SONARclx,Nall/m,%TimeLost,%m SonarRisk,%mSediment noise,LandmarkSeq_total,avOpThreshold
-CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 10:59,64348499,21.4,0,0m ON,0,108,14,0,0,0,0,0,0,,,0,0,0,0
-CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 11:59,64348559,21.4,0,0m ON,0,108,14,0,0,0,0,0,0,548.9,100,0,0,0,0
-CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 12:59,64348619,22.4,0,0,0,81.6,60,0,0,0,0,0,0,0.2,100,0,0,0,0
-CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 13:59,64348679,23,4,1.62,20,78,60,0,0,0,0,0,0,0,100,0,0,0,0
-CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 14:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,100,0,0,0,0
+TIMELOST = """File,podN,ChunkEnd,Minute,Temp,Angle,MinutesON,NBHF_DPM,DPM,Nfiltered/m,kHz_continuous_noise,NBHFclx,DOL_DPM,DOLclx,SONAR_DPM,SONARclx,Nall/m,%TimeLost,%m SonarRisk,%mSediment noise,LandmarkSeq_total,avOpThreshold
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 10:59,64348499,21.4,0,0m ON,0,108,14,0,0,0,0,0,0,,,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 11:59,64348559,21.4,0,0m ON,0,108,14,0,0,0,0,0,0,548.9,20,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 12:59,64348619,22.4,0,0,0,81.6,60,0,0,0,0,0,0,0.2,0,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 13:59,64348679,23,4,1.62,20,78,60,0,0,0,0,0,0,0,60,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 14:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,100,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 15:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,10,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 16:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,30,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 18:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,10,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 18:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,0,0,0,0,0
+dataset 2022 05 05 FPOD_6669 file0.FP3,6669,05/05/2022 19:59,64348739,23,3,0.28,0,78,60,0,0,0,0,0,0,0,15,0,0,0,0
 """
 
 
-@pytest.fixture
-def pod_dataframe() -> DataFrame:
-    return DataFrame({
-        "File": [
-            "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
-            "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
-            "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
-            "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
-            "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
-        ],
-        "podN": [6669, 6669, 6669, 6669, 6669],
-        "ChunkEnd": [
-            "24/01/2019 06:17",
-            "24/01/2019 06:18",
-            "24/01/2019 06:19",
-            "24/01/2019 06:20",
-            "24/01/2019 06:21",
-        ],
-        "Minute": [64348546, 64348547, 64348548, 64348549, 64348550],
-        "DPM": [0, 1, 1, 0, 0],
-        "Nall": [0, 216, 75, 0, 28],
-        "MinsOn": [0, 1, 1, 1, 1],
-    })
+# @pytest.fixture
+# def pod_dataframe() -> DataFrame:
+#     return DataFrame({
+#         "File": [
+#             "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
+#             "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
+#             "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
+#             "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
+#             "Site A ile Haute 2019 01 25 POD3055 file01.CP3",
+#         ],
+#         "podN": [6669, 6669, 6669, 6669, 6669],
+#         "ChunkEnd": [
+#             "24/01/2019 06:17",
+#             "24/01/2019 06:18",
+#             "24/01/2019 06:19",
+#             "24/01/2019 06:20",
+#             "24/01/2019 06:21",
+#         ],
+#         "Minute": [64348546, 64348547, 64348548, 64348549, 64348550],
+#         "DPM": [0, 1, 1, 0, 0],
+#         "Nall": [0, 216, 75, 0, 28],
+#         "MinsOn": [0, 1, 1, 1, 1],
+#     })
+
+
+# @pytest.fixture
+# def click_dataframe() -> DataFrame:
+#     return DataFrame({
+#         "File": [
+#             "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
+#             "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
+#             "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
+#             "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
+#             "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
+#         ],
+#         "microsec": [40255920, 40266515, 40276675, 40286600, 40296440],
+#         "Minute": [64348546, 64348547, 64348548, 64348549, 64348550],
+#     })
 
 
 @pytest.fixture
-def click_dataframe() -> DataFrame:
-    return DataFrame({
-        "File": [
-            "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
-            "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
-            "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
-            "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
-            "CETIROISEPHASE1POINTB 2022 05 05 FPOD_6669 file0.FP3",
-        ],
-        "microsec": [40255920, 40266515, 40276675, 40286600, 40296440],
-        "Minute": [64348546, 64348547, 64348548, 64348549, 64348550],
-    })
+def dir_fpod(tmp_path: Path) -> Path:
+    fpod_file = tmp_path / "fpod_folder" / "fpod.txt"
+    fpod_file.parent.mkdir(parents=True, exist_ok=True)
+    fpod_file.write_text(CLICKS_FPOD, encoding="utf-8")
+    return fpod_file.parent
+
+
+@pytest.fixture
+def dir_cpod(tmp_path: Path) -> Path:
+    cpod_file = tmp_path / "cpod_folder" / "cpod.txt"
+    cpod_file.parent.mkdir(parents=True, exist_ok=True)
+    cpod_file.write_text(CLICKS_CPOD, encoding="utf-8")
+    return cpod_file.parent
+
+
+@pytest.fixture
+def dir_tl(tmp_path: Path) -> Path:
+    tl_file = tmp_path / "tl_folder" / "tl.csv"
+    tl_file.parent.mkdir(parents=True, exist_ok=True)
+    tl_file.write_text(TIMELOST, encoding="utf-8")
+    return tl_file.parent
+
+
+@pytest.fixture
+def fpod_df(dir_fpod: Path) -> DataFrame:
+    return load_pod_folder(dir_fpod, "txt")
+
+
+@pytest.fixture
+def cpod_df(dir_cpod: Path) -> DataFrame:
+    return load_pod_folder(dir_cpod, "txt")
+
+
+@pytest.fixture
+def tl_df(dir_tl: Path) -> DataFrame:
+    return load_pod_folder(dir_tl, "csv")
 
 
 @pytest.fixture
@@ -107,79 +152,39 @@ def pod_aplose(sample_df: DataFrame) -> DataFrame:
     return sample_df
 
 
-# csv_folder
-def test_folder_multiple(pod_dataframe: DataFrame, tmp_path: Path) -> None:
-    """Test processing multiple CSV files."""
-    folder = tmp_path / "pod_folder"
-    folder.mkdir(parents=True, exist_ok=True)
-
-    pod_dataframe.to_csv(folder / "pod_dataframe1.csv", index=False)
-    pod_dataframe.to_csv(folder / "pod_dataframe2.csv", index=False)
-
-    result = load_pod_folder(folder, ext="csv")
-
-    assert isinstance(result, DataFrame)
-    assert set(result["dataset"]) == {"pod_dataframe1", "pod_dataframe2"}
-    assert list(result.columns) == [
-        "File",
-        "podN",
-        "ChunkEnd",
-        "Minute",
-        "DPM",
-        "Nall",
-        "MinsOn",
-        "dataset",
-        "Datetime",
-    ]
+def test_tl(tl_df: DataFrame) -> None:
+    assert isinstance(tl_df, DataFrame)
+    assert all(tl_df["dataset"] == "tl")
+    lines = TIMELOST.splitlines()
+    expected_columns = next(line for line in lines if "Minute" in line).split(",")
+    assert list(tl_df.columns) == expected_columns + ["dataset", "Datetime"]
 
 
-def test_folder_single_txt(
-    monkeypatch: pytest.MonkeyPatch,
-    click_dataframe: DataFrame,
-    tmp_path: Path,
-) -> None:
-    """Test processing a single CSV file."""
-    monkeypatch.setattr(
-        "disclose.utils.pod.process_feeding_buzz_threshold",
-        lambda df, species: df,
-    )
-    txt_file = tmp_path / "click_folder" / "click_dataframe.txt"
-    txt_file.parent.mkdir(parents=True, exist_ok=True)
-    click_dataframe.to_csv(txt_file, index=False)
-    result = load_pod_folder(txt_file.parent, ext="txt")
-
-    assert isinstance(result, DataFrame)
-    assert "dataset" in result.columns
-    assert all(result["dataset"] == "click_dataframe")
-    assert list(result.columns) == [
-        "File",
-        "microsec",
-        "Minute",
-        "dataset",
-        "Datetime",
-    ]
+def test_cpod(cpod_df: DataFrame) -> None:
+    assert isinstance(cpod_df, DataFrame)
+    assert all(cpod_df["dataset"] == "cpod")
+    lines = CLICKS_CPOD.splitlines()
+    expected_columns = next(line for line in lines if "Minute" in line).split(",")
+    assert list(cpod_df.columns) == expected_columns + ["dataset", "Datetime"]
 
 
-def test_folder_multiple_txt(click_dataframe: DataFrame, tmp_path: Path) -> None:
+def test_fpod(fpod_df: DataFrame, cpod_df: DataFrame) -> None:
+    assert isinstance(fpod_df, DataFrame)
+    assert "dataset" in fpod_df.columns
+    assert all(fpod_df["dataset"] == "fpod")
+    lines = CLICKS_FPOD.splitlines()
+    expected_columns = next(line for line in lines if "Minute" in line).split(",")
+    assert list(fpod_df.columns) == expected_columns + ["dataset", "Datetime"]
+
+
+def test_folder_multiple_txt(fpod_df: DataFrame, tmp_path: Path) -> None:
     """Test processing multiple txt files."""
     folder = tmp_path / "click_folder"
     folder.mkdir(parents=True, exist_ok=True)
-
-    click_dataframe.to_csv(folder / "click_dataframe1.txt", index=False)
-    click_dataframe.to_csv(folder / "click_dataframe2.txt", index=False)
-
+    fpod_df.to_csv(folder / "click_dataframe1.txt", index=False)
+    fpod_df.to_csv(folder / "click_dataframe2.txt", index=False)
     result = load_pod_folder(folder, ext="txt")
-
-    assert isinstance(result, DataFrame)
-    assert "dataset" in result.columns
     assert set(result["dataset"]) == {"click_dataframe1", "click_dataframe2"}
-    assert list(result.columns) == [
-        "File",
-        "microsec",
-        "Minute",
-        "dataset",
-        "Datetime",
-    ]
 
 
 @pytest.mark.parametrize(
@@ -281,104 +286,38 @@ def test_right_csv_format(
         assert isinstance(result, DataFrame)
 
 
-# pod2aplose
-@pytest.fixture
-def sample_df() -> DataFrame:
-    return DataFrame({
-        "Datetime": [
-            Timestamp("15-01-2024 10:30:00"),
-            Timestamp("15-01-2024 11:00:00"),
-            Timestamp("15-01-2024 09:45:00"),
-        ],
-        "Deploy": ["deploy1", "deploy2", "deploy1"],
-    })
-
-
-@pytest.fixture
-def empty_df() -> DataFrame:
-    return DataFrame({
-        "Datetime": [],
-        "Deploy": [],
-    })
-
-
-@pytest.fixture
-def timezone() -> tzinfo:
-    return pytz.UTC
-
-
-def test_pod2aplose_basic_structure(sample_df: DataFrame, timezone: tzinfo) -> None:
-    """Test that basic structure and required columns are present."""
-    result = pod2aplose(
-        df=sample_df,
+def test_pod2detection_basic_structure(fpod_df: DataFrame) -> None:
+    result = pod2detection(
+        df=fpod_df,
         tz=pytz.UTC,
         dataset_name="dataset",
         label="porpoise",
         annotator="fpod",
         bin_size=Timedelta(seconds=60),
     )
-
-    expected_columns = [
-        "dataset",
-        "filename",
-        "start_time",
-        "end_time",
-        "min_frequency",
-        "max_frequency",
-        "label",
-        "annotator",
-        "start_datetime",
-        "end_datetime",
-        "type",
-    ]
-
-    assert isinstance(result, DataFrame)
-    assert list(result.columns) == expected_columns
-    assert len(result) == len(sample_df)
-    assert result["dataset"].iloc[0] == "dataset"
-    assert all(result["dataset"] == "dataset")
-    assert result["filename"].iloc[0] != 0
-    assert all(result["start_time"] == 0)
-    assert all(result["end_time"] == 60)
-    assert all(result["min_frequency"] == 0)
-    assert all(result["max_frequency"] == 0)
-    assert all(result["label"] == "porpoise")
-    assert all(result["annotator"] == "fpod")
-    assert len(result["start_datetime"].iloc[0]) > 0
-    assert len(result["end_datetime"].iloc[0]) > 0
-    assert len(result["dataset"]) == len(sample_df)
+    assert all(isinstance(det, Detection) for det in result)
+    assert len(result) == len(CLICKS_FPOD.split("\n")) - 2
+    assert {det.metadata.project for det in result} == {"dataset"}
+    assert {det.detector_info.name for det in result} == {"fpod"}
+    assert {det.label for det in result} == {"porpoise"}
+    assert all(det.frequency_bounds == FrequencyBounds(0, 0) for det in result)
+    assert all(det.end - det.begin == Timedelta("60s") for det in result)
 
 
-def test_pod2aplose_empty_dataframe(empty_df: DataFrame, timezone: tzinfo) -> None:
-    """Test handling of empty DataFrame."""
-    result = pod2aplose(
-        df=empty_df,
+def test_pod2detection_empty_dataframe() -> None:
+    result = pod2detection(
+        df=DataFrame(columns=["Datetime"]),
         tz=pytz.UTC,
         dataset_name="dataset",
         label="porpoise",
         annotator="fpod",
         bin_size=Timedelta(seconds=60),
     )
-
-    assert len(result) == 0
-    assert list(result.columns) == [
-        "dataset",
-        "filename",
-        "start_time",
-        "end_time",
-        "min_frequency",
-        "max_frequency",
-        "label",
-        "annotator",
-        "start_datetime",
-        "end_datetime",
-        "type",
-    ]
+    assert result == []
 
 
-# process_feeding_buzz
 @pytest.fixture
-def sample_fb() -> DataFrame:
+def sample_feeding_buzz() -> DataFrame:
     return DataFrame({
         "Datetime": [
             Timestamp("2018-10-26 08:47:21.524095"),
@@ -405,24 +344,15 @@ def sample_fb() -> DataFrame:
     })
 
 
-def test_fit_gmm_output(sample_fb: DataFrame) -> None:
+def test_fit_gmm_output(fpod_df: DataFrame) -> None:
     """Test that basic structure and required columns are present."""
     clustering, ici_log, _ = fit_gmm(
-        df=sample_fb,
+        df=fpod_df,
         comp=3,
     )
 
-    expected_columns = [
-        "Datetime",
-        "dataset",
-        "ICI_minutes",
-        "cluster",
-    ]
-
     assert isinstance(clustering, DataFrame)
-    assert list(clustering.columns) == expected_columns
-    assert clustering["Datetime"].iloc[0] != sample_fb["Datetime"].iloc[0]
-    assert set(clustering["dataset"]) == {"deploy1", "deploy2", "deploy3"}
+    assert list(clustering.columns)[-2:] == ["ICI_minutes", "cluster"]
     assert len(clustering["cluster"].unique()) == 3
     assert len(clustering) == len(ici_log)
 
@@ -504,47 +434,22 @@ def test_species_clustering(
     assert len(result) == 1
 
 
-# process_timelost
-@pytest.fixture
-def sample_tl_df() -> DataFrame:
-    return DataFrame({
-        "File": ["filename1", "filename2", "filename1"],
-        "Temp": [20.9, 20.1, 0],
-        "Angle": [0, 0, 100],
-        "%TimeLost": [0, 0, 100],
-        "Deploy": ["deploy1", "deploy2", "deploy1"],
-        "Datetime": [
-            Timestamp("2022-11-30 10:59:00"),
-            Timestamp("2022-11-30 11:59:00"),
-            Timestamp("2022-11-30 12:59:00"),
-        ],
-        "Nall/m": [57, 106, 0],
-    })
-
-
-def test_timelost_process(sample_tl_df: DataFrame, timezone: tzinfo) -> None:
-    """Test that basic structure and required columns are present."""
+def test_timelost_process(tl_df: DataFrame) -> None:
     result = process_timelost(
-        df=sample_tl_df,
+        df=tl_df,
         threshold=50,
         tz=pytz.utc,
     )
-
-    expected_columns = [
+    assert isinstance(result, DataFrame)
+    assert list(result.columns) == [
         "filename",
         "temperature",
         "angle",
         "%timelost",
-        "deploy",
         "datetime",
     ]
 
-    assert isinstance(result, DataFrame)
-    assert list(result.columns) == expected_columns
-    assert set(result["deploy"]) == {"deploy1", "deploy2"}
 
-
-# Additional POD utility tests
 @pytest.mark.parametrize(
     ("minute", "microsec", "expected"),
     [
@@ -679,8 +584,6 @@ def test_cluster_info(simple_gmm: SimpleNamespace) -> None:
 
 
 def test_mixture_density(simple_gmm: SimpleNamespace) -> None:
-    from scipy.stats import norm
-
     x = array([0.0, 1.0])
     expected = 0.25 * norm.pdf(x, 1, 2) + 0.75 * norm.pdf(x, 0, 1)
     assert allclose(_mixture_density(simple_gmm, x), expected)
@@ -829,63 +732,50 @@ def test_load_pod_folder_rejects_invalid_or_empty_input(
         load_pod_folder(tmp_path, ext)
 
 
-def _dpm_data(annotator: str, tmp_path: Path) -> DetectionData:
-    start_datetime = [
-        Timestamp("2025-01-25 00:00:10"),
-        Timestamp("2025-01-25 00:01:10"),
+def test_add_dpm_fpod(sample_csv_result: Path) -> None:
+    config = {
+        "detection_file": sample_csv_result,
+        "filename_format": "%Y_%m_%d_%H_%M_%S",
+        "timebin_new": Timedelta("1min"),
+    }
+    dd = DetectionData.from_dict(config=config)
+
+    dd.detections = [dd.detections[0], dd.detections[1], dd.detections[-1]]
+    for d in dd.detections:
+        d.detector_info.name = "fpod"
+        d.label = "porpoise"
+
+    dd.add_dpm()
+
+    counts_by_bin = {
+        detection.begin.floor("1min"): sum(
+            other.begin.floor("1min") == detection.begin.floor("1min")
+            for other in dd.detections
+        )
+        for detection in dd.detections
+    }
+    assert [d.dpm_count for d in dd.detections] == [
+        counts_by_bin[d.begin.floor("1min")] for d in dd.detections
     ]
-    df = DataFrame({
-        "dataset": ["dataset", "dataset"],
-        "filename": ["file1", "file2"],
-        "start_datetime": start_datetime,
-        "end_datetime": [ts + Timedelta(seconds=10) for ts in start_datetime],
-        "start_time": [10, 70],
-        "end_time": [20, 80],
-        "label": ["label", "label"],
-        "annotator": [annotator, annotator],
-    })
-    detection_file = tmp_path / "dpm_detections.csv"
-    df.to_csv(detection_file, index=False)
-    config = DetectionConfig(
-        detection_file=detection_file,
-        timebin_new=Timedelta(minutes=1),
-    )
-    return DetectionData(df, config=config)
 
 
-@pytest.mark.parametrize("annotator", ["FPOD", "CPOD"])
-def test_add_dpm_supported_annotators(annotator: str, tmp_path: Path) -> None:
-    data = _dpm_data(annotator, tmp_path)
-
-    data.add_dpm()
-
-    assert data.df["dpm_count"].tolist() == [1, 1]
-
-
-def test_add_dpm_ignores_other_annotators(tmp_path: Path) -> None:
-    data = _dpm_data("ann1", tmp_path)
-
-    data.add_dpm()
-
-    assert data.df["dpm_count"].isna().all()
+def _mock_add_dpm(detection_data: DetectionData) -> None:
+    for detection in detection_data.detections:
+        detection.detector_info.name = "fpod"
+        detection.dpm_count = 1
 
 
 def test_process_feeding_buzz_can_run_twice(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    data = DetectionData(sample_df.copy())
-    data.config.timebin_new = Timedelta(minutes=1)
+    sample_detection_data.config.timebin_new = Timedelta(minutes=1)
     filtered_buzz = DataFrame({
         "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
         "fbm_count_threshold": [1],
     })
 
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
-    )
+    monkeypatch.setattr(DetectionData, "add_dpm", _mock_add_dpm)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.load_pod_folder",
         lambda folder, ext: DataFrame(),
@@ -895,36 +785,33 @@ def test_process_feeding_buzz_can_run_twice(
         lambda df, species: filtered_buzz.copy(),
     )
 
-    data.process_feeding_buzz(Path("unused"), "threshold")
-    first_result = data.df.copy()
-    data.process_feeding_buzz(Path("unused"), "threshold")
+    first_result = sample_detection_data.process_feeding_buzz(
+        Path("unused"),
+        "threshold",
+    )
+    second_result = sample_detection_data.process_feeding_buzz(
+        Path("unused"),
+        "threshold",
+    )
 
-    assert data.df.equals(first_result)
-    assert "fbm_count_threshold" in data.df
-    assert "FBR_threshold" in data.df
+    assert second_result.equals(first_result)
+    assert "fbm_count_threshold" in second_result
+    assert "dpm_count_threshold" in second_result
+    assert "FBR_threshold" in second_result
 
 
 def test_process_feeding_buzz_warns_when_fbr_exceeds_one(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    data = DetectionData(sample_df.copy())
-    data.config.timebin_new = Timedelta(minutes=1)
+    sample_detection_data.config.timebin_new = Timedelta(minutes=1)
     buzz_start = Timestamp("2025-01-25 06:20:00", tz="UTC")
     filtered_buzz = DataFrame({
         "start_datetime": [buzz_start],
         "fbm_count_threshold": [2],
     })
-    expected_rows_over_one = (
-        data.df["start_datetime"].dt.floor("1min").eq(buzz_start).sum()
-    )
-
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
-    )
+    monkeypatch.setattr(DetectionData, "add_dpm", _mock_add_dpm)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.load_pod_folder",
         lambda folder, ext: DataFrame(),
@@ -935,19 +822,18 @@ def test_process_feeding_buzz_warns_when_fbr_exceeds_one(
     )
 
     with caplog.at_level(logging.WARNING):
-        data.process_feeding_buzz(Path("unused"), "threshold")
+        sample_detection_data.process_feeding_buzz(Path("unused"), "threshold")
 
     assert caplog.messages == [
-        f"{expected_rows_over_one} rows have FBR > 1.",
+        "1 rows have FBR > 1.",
     ]
 
 
 def test_process_feeding_buzz_gmm(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    data = DetectionData(sample_df.copy())
-    data.config.timebin_new = Timedelta(minutes=1)
+    sample_detection_data.config.timebin_new = Timedelta(minutes=1)
     pod_data = DataFrame({"click": [1]})
     filtered_buzz = DataFrame({
         "start_datetime": [Timestamp("2025-01-25 06:20:00", tz="UTC")],
@@ -956,11 +842,7 @@ def test_process_feeding_buzz_gmm(
         "FBR_gmm": 1 / 1,
     })
 
-    monkeypatch.setattr(
-        DetectionData,
-        "add_dpm",
-        lambda detection_data: detection_data.df.__setitem__("dpm_count", 1),
-    )
+    monkeypatch.setattr(DetectionData, "add_dpm", _mock_add_dpm)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.load_pod_folder",
         lambda folder, ext: pod_data,
@@ -976,23 +858,31 @@ def test_process_feeding_buzz_gmm(
         process_gmm,
     )
 
-    result = data.process_feeding_buzz(Path("unused"), "gmm", comp=2)
+    result = sample_detection_data.process_feeding_buzz(Path("unused"), "gmm", comp=2)
 
     assert result.equals(filtered_buzz)
-    expected_bin = data.df["start_datetime"].eq(
-        filtered_buzz["start_datetime"].iloc[0],
+    expected_bin = [
+        detection.begin
+        for detection in sample_detection_data.detections
+        if detection.begin == filtered_buzz["start_datetime"].iloc[0]
+    ]
+    assert expected_bin
+    assert all(
+        detection.fbm_count_gmm == 1
+        for detection in sample_detection_data.detections
+        if detection.begin in expected_bin
     )
-    assert expected_bin.any()
-    expected_counts = [1] * expected_bin.sum()
-    assert data.df.loc[expected_bin, "fbm_count_gmm"].tolist() == expected_counts
-    assert data.df.loc[expected_bin, "FBR_gmm"].tolist() == expected_counts
+    assert all(
+        detection.FBR_gmm == 1
+        for detection in sample_detection_data.detections
+        if detection.begin in expected_bin
+    )
 
 
 def test_process_feeding_buzz_rejects_unsupported_method_before_processing(
-    sample_df: DataFrame,
+    sample_detection_data: DetectionData,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    data = DetectionData(sample_df.copy())
     monkeypatch.setattr(
         DetectionData,
         "add_dpm",
@@ -1004,4 +894,4 @@ def test_process_feeding_buzz_rejects_unsupported_method_before_processing(
     )
 
     with pytest.raises(ValueError, match="Method unsupported not supported"):
-        data.process_feeding_buzz(Path("unused"), "unsupported")
+        sample_detection_data.process_feeding_buzz(Path("unused"), "unsupported")

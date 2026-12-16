@@ -13,7 +13,6 @@ from osekit.core.detection import (
     FrequencyBounds,
 )
 
-from conftest import sample_detections
 from disclose.instrument.glider import NAV_STATE
 from disclose.utils.glider import (
     compute_acoustic_diversity,
@@ -40,10 +39,30 @@ from pandas import (
 from disclose.dataclass.trajectory import Trajectory
 
 NAV_COLUMNS = [
-    "Timestamp", "NavState", "SecurityLevel", "Heading", "Declination", "Pitch",
-    "Roll", "Depth", "Temperature", "Pa", "Lat", "Lon", "DeadReckoning",
-    "DesiredH", "BallastCmd", "BallastPos", "LinCmd", "LinPos", "AngCmd",
-    "AngPos", "Voltage", "Altitude", "yo", "file",
+    "Timestamp",
+    "NavState",
+    "SecurityLevel",
+    "Heading",
+    "Declination",
+    "Pitch",
+    "Roll",
+    "Depth",
+    "Temperature",
+    "Pa",
+    "Lat",
+    "Lon",
+    "DeadReckoning",
+    "DesiredH",
+    "BallastCmd",
+    "BallastPos",
+    "LinCmd",
+    "LinPos",
+    "AngCmd",
+    "AngPos",
+    "Voltage",
+    "Altitude",
+    "yo",
+    "file",
 ]
 
 
@@ -214,10 +233,12 @@ def test_load_glider_nav_roundtrip(
     assert loaded["Timestamp"].tolist() == nav_df["Timestamp"].tolist()
     # DDMM.mmmm -> decimal degrees
     assert loaded["Lat"].astype(float).tolist() == pytest.approx(
-        nav_df["Lat"].tolist(), abs=1e-6,
+        nav_df["Lat"].tolist(),
+        abs=1e-6,
     )
     assert loaded["Lon"].astype(float).tolist() == pytest.approx(
-        nav_df["Lon"].tolist(), abs=1e-6,
+        nav_df["Lon"].tolist(),
+        abs=1e-6,
     )
     # raw depth is positive, loaded depth is negative
     assert loaded["Depth"].astype(float).tolist() == pytest.approx(
@@ -389,9 +410,7 @@ def test_compute_acoustic_diversity_with_no_detections() -> None:
     assert result["Longitude"].tolist() == [30.0, 40.0, 50.0]
 
 
-def test_compute_acoustic_diversity_with_loaded_glider_nav(
-    tmp_nav_dir: Path
-) -> None:
+def test_compute_acoustic_diversity_with_loaded_glider_nav(tmp_nav_dir: Path) -> None:
     nav = load_glider_nav(tmp_nav_dir)
     start = nav["Timestamp"].iloc[0]
     detections = [_detection(start + Timedelta(milliseconds=500), "whale")]
@@ -404,7 +423,9 @@ def test_compute_acoustic_diversity_with_loaded_glider_nav(
     assert result["Acoustic Diversity"].tolist() == [1]
 
 
-def test_compute_acoustic_diversity_with_synthetic_glider_nav(nav_df: DataFrame) -> None:
+def test_compute_acoustic_diversity_with_synthetic_glider_nav(
+    nav_df: DataFrame,
+) -> None:
     timestamps = list(nav_df["Timestamp"].iloc[:3])
     # Nav steps are >= 10 s, so only the middle timestamp sees this detection.
     detections = [_detection(timestamps[1] + Timedelta(milliseconds=500), "whale")]
@@ -414,7 +435,9 @@ def test_compute_acoustic_diversity_with_synthetic_glider_nav(nav_df: DataFrame)
     assert result["Timestamp"].tolist() == timestamps
     assert result["Acoustic Diversity"].tolist() == [0, 1, 0]
     assert result["Latitude"].tolist() == pytest.approx(nav_df["Lat"].iloc[:3].tolist())
-    assert result["Longitude"].tolist() == pytest.approx(nav_df["Lon"].iloc[:3].tolist())
+    assert result["Longitude"].tolist() == pytest.approx(
+        nav_df["Lon"].iloc[:3].tolist()
+    )
 
 
 def test_export_gpx(nav_df: DataFrame, tmp_path: Path) -> None:

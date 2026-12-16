@@ -15,27 +15,22 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from copy import deepcopy as _deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 from osekit.core.detection import Detection
 from pandas import (
-    NA,
     DataFrame,
     MultiIndex,
     Timedelta,
-    concat,
-    cut,
     date_range,
-    isna,
-    read_csv,
-    to_datetime,
 )
 from pandas.tseries import offsets
 
@@ -43,13 +38,11 @@ from disclose.dataclass.detection_config import DetectionConfig
 from disclose.dataclass.recording_effort import RecordingEffort
 from disclose.utils.core import (
     add_season_period,
-    build_time_vector,
     get_count,
     get_sun_times,
     get_time_range_and_bin_size,
 )
 from disclose.utils.filtering import (
-    _build_detection_vector,
     get_annotators,
     get_dataset,
     get_labels,
@@ -224,8 +217,11 @@ class DetectionData:
 
     def __post_init__(self):
         if self.detections != []:
-            self.detections = sorted(self.detections, key=lambda d: (d.begin, d.label, d.detector_info.name))
+            self.detections = sorted(
+                self.detections, key=lambda d: (d.begin, d.label, d.detector_info.name)
+            )
         # TODO: reshape detection if ``Detection`` instance created with detection arg and dict using a timebin_new
+
     # %% properties
 
     @property
@@ -308,13 +304,16 @@ class DetectionData:
     ) -> Timestamp | None:
         """Return the earliest/latest between the config value and the data."""
         if config_value is not None:
-           return self._localize(config_value)
+            return self._localize(config_value)
 
         if self.detections:
-            return min(d.begin for d in self.detections) if earliest else max(d.end for d in self.detections)
+            return (
+                min(d.begin for d in self.detections)
+                if earliest
+                else max(d.end for d in self.detections)
+            )
 
         return None
-
 
     @staticmethod
     def _as_pairs(
@@ -419,9 +418,14 @@ class DetectionData:
             raise ValueError(msg)
 
         detections = [d for ds in datasets for d in ds.detections]
-        detections = sorted(detections, key=lambda d: (d.begin, d.label, d.detector_info.name))
+        detections = sorted(
+            detections, key=lambda d: (d.begin, d.label, d.detector_info.name)
+        )
 
-        obj = cls(detections=detections, config=DetectionConfig.merge([d.config for d in datasets]))
+        obj = cls(
+            detections=detections,
+            config=DetectionConfig.merge([d.config for d in datasets]),
+        )
         starts = [ds.start_datetime for ds in datasets]
         ends = [ds.end_datetime for ds in datasets]
         obj._start_datetime = min(
@@ -448,7 +452,9 @@ class DetectionData:
 
     def copy(self) -> Self:
         """Return an independent copy of the data and its configuration."""
-        new = replace(self, detections=_deepcopy(self.detections), config=_deepcopy(self.config))
+        new = replace(
+            self, detections=_deepcopy(self.detections), config=_deepcopy(self.config)
+        )
         new._start_datetime = self._start_datetime
         new._end_datetime = self._end_datetime
         return new
@@ -500,7 +506,9 @@ class DetectionData:
             raise ValueError(msg)
 
         self._start_datetime, self._end_datetime = start, end
-        self.detections = [d for d in self.detections if (d.begin >= start and d.end <= end)]
+        self.detections = [
+            d for d in self.detections if (d.begin >= start and d.end <= end)
+        ]
 
         return self
 
@@ -557,7 +565,11 @@ class DetectionData:
         """
         pairs = self._as_pairs(annotator, label)
         known_annotators = get_annotators(self.detections)
-        known_annotators = [known_annotators] if isinstance(known_annotators, str) else known_annotators
+        known_annotators = (
+            [known_annotators]
+            if isinstance(known_annotators, str)
+            else known_annotators
+        )
         known_labels = get_labels(self.detections)
         known_labels = [known_labels] if isinstance(known_labels, str) else known_labels
 
@@ -568,7 +580,11 @@ class DetectionData:
             if lbl not in known_labels:
                 msg = f'Label "{lbl}" not in `Detection` list'
                 raise ValueError(msg)
-            if not [d for d in self.detections if (d.label == lbl and d.detector_info.name == annotator)]:
+            if not [
+                d
+                for d in self.detections
+                if (d.label == lbl and d.detector_info.name == annotator)
+            ]:
                 msg = f"No detection with annotator '{ant}' / label '{lbl}'"
                 raise ValueError(msg)
 
@@ -599,7 +615,11 @@ class DetectionData:
         filtered = self.copy()
         label = [label] if isinstance(label, str) else label
         annotator = [annotator] if isinstance(annotator, str) else annotator
-        filtered.detections = [d for d in filtered.detections if (d.label in label and d.detector_info.name in annotator)]
+        filtered.detections = [
+            d
+            for d in filtered.detections
+            if (d.label in label and d.detector_info.name in annotator)
+        ]
         return filtered
 
     # %% analysis
@@ -607,7 +627,9 @@ class DetectionData:
     def overview(self, annotator: str | list[str]) -> DataFrame:
         """Return a table of detection counts by label and annotator."""
         annotator = [annotator] if isinstance(annotator, str) else annotator
-        filtered_detections = [d for d in self.detections if d.detector_info.name in annotator]
+        filtered_detections = [
+            d for d in self.detections if d.detector_info.name in annotator
+        ]
         return overview(filtered_detections)
 
     def detection_perf(
@@ -640,8 +662,7 @@ class DetectionData:
 
         pairs = list(zip(annotator, label, strict=True))
         filtered_detections = [
-            d for d in self.detections
-            if (d.detector_info.name, d.label) in pairs
+            d for d in self.detections if (d.detector_info.name, d.label) in pairs
         ]
 
         end_times = {d.duration for d in filtered_detections}
@@ -664,41 +685,28 @@ class DetectionData:
         )
 
     def add_dpm(self) -> None:
-        """Add the detection per minute `DPM` column to DataFrame."""
-        df_dpm = read_csv(
-            self.config.detection_file, parse_dates=["start_datetime", "end_datetime"]
+        """Attach the detections-per-bin count to each FPOD/CPOD detection."""
+        timebin = self.config.timebin_new
+        if timebin is None:
+            msg = "A time bin is required to calculate detections per minute."
+            raise ValueError(msg)
+
+        pod_detections = [
+            detection
+            for detection in self.detections
+            if detection.detector_info.name.lower() in {"fpod", "cpod"}
+        ]
+        counts = Counter(
+            (detection.detector_info.name.casefold(), detection.begin.floor(timebin))
+            for detection in pod_detections
         )
-        self.df["dpm_count"] = NA
-        ts_detect_beg = df_dpm["start_datetime"].to_list()
-        ts_detect_end = df_dpm["end_datetime"].to_list()
 
-        annotators = (
-            [self.annotator] if isinstance(self.annotator, str) else self.annotator
-        )
-
-        for ann in annotators:
-            if ann.lower() in {"fpod", "cpod"}:
-                df_sel = self.df[(self.df["annotator"] == ann)]
-                time_vector = build_time_vector(df_sel, self.config.timebin_new)
-                bins = list(time_vector) + [time_vector[-1] + self.config.timebin_new]
-
-                detect_vec = _build_detection_vector(
-                    time_vector,
-                    ts_detect_beg,
-                    ts_detect_end,
-                )
-
-                counts = (
-                    cut(ts_detect_beg, bins=bins, right=False)
-                    .value_counts()
-                    .sort_index()
-                )
-
-                dpm_values = [
-                    counts.iloc[i] for i, detected in enumerate(detect_vec) if detected
-                ]
-
-                self.df.loc[df_sel.index, "dpm_count"] = dpm_values
+        for detection in pod_detections:
+            key = (
+                detection.detector_info.name.casefold(),
+                detection.begin.floor(timebin),
+            )
+            detection.dpm_count = counts[key]
 
     def process_feeding_buzz(
         self,
@@ -727,9 +735,8 @@ class DetectionData:
             msg = f"Method {method} not supported."
             raise ValueError(msg)
 
-        self.df = DataFrame([d.to_dict() for d in self.detections])
-
         self.add_dpm()
+
         data_buzz = load_pod_folder(folder, "txt")
 
         if method == "threshold":
@@ -743,9 +750,14 @@ class DetectionData:
                 comp=comp,
             )
 
+        timebin = self.config.timebin_new
+        if timebin is None:
+            msg = "A time bin is required to process feeding-buzz detections."
+            raise ValueError(msg)
+
         reshaped_buzz = filtered_buzz.copy()
         reshaped_buzz["start_datetime"] = reshaped_buzz["start_datetime"].dt.floor(
-            self.config.timebin_new,
+            timebin
         )
         sum_buzz = (
             reshaped_buzz
@@ -756,14 +768,43 @@ class DetectionData:
         )
 
         buzz_counts = sum_buzz.set_index("start_datetime")[f"fbm_count_{method}"]
-        detection_bins = self.df["start_datetime"].dt.floor(self.config.timebin_new)
-        self.df[f"fbm_count_{method}"] = detection_bins.map(buzz_counts)
-        self.df[f"FBR_{method}"] = self.df[f"fbm_count_{method}"] / self.df["dpm_count"]
+        dpm_counts = {
+            detection.begin.floor(timebin): detection.dpm_count
+            for detection in self.detections
+            if detection.detector_info.name.casefold() in {"fpod", "cpod"}
+            and hasattr(detection, "dpm_count")
+        }
+        dpm_column = f"dpm_count_{method}"
+        fbr_column = f"FBR_{method}"
+        fbm_column = f"fbm_count_{method}"
 
-        filtered_buzz[f"dpm_count_{method}"] = self.df["dpm_count"]
-        filtered_buzz[f"FBR_{method}"] = self.df[f"FBR_{method}"]
+        filtered_buzz = filtered_buzz.copy()
+        filtered_buzz["start_datetime"] = filtered_buzz["start_datetime"].dt.floor(
+            timebin
+        )
+        filtered_buzz[dpm_column] = filtered_buzz["start_datetime"].map(dpm_counts)
+        filtered_buzz[fbr_column] = (
+            filtered_buzz[fbm_column] / filtered_buzz[dpm_column]
+        )
 
-        rows_over_one = (self.df[f"FBR_{method}"] > 1).sum()
+        for detection in self.detections:
+            if detection.detector_info.name.casefold() not in {
+                "fpod",
+                "cpod",
+            } or not hasattr(detection, "dpm_count"):
+                continue
+            detection_bin = detection.begin.floor(timebin)
+            fbm_count = buzz_counts.get(detection_bin, 0)
+            setattr(detection, fbm_column, fbm_count)
+            setattr(
+                detection,
+                fbr_column,
+                fbm_count / detection.dpm_count
+                if detection.dpm_count
+                else float("nan"),
+            )
+
+        rows_over_one = (filtered_buzz[fbr_column] > 1).sum()
         if rows_over_one:
             msg = f"{rows_over_one} rows have FBR > 1."
             logger.warning(msg)
@@ -1070,7 +1111,11 @@ class PlotAccessor:
         ax._disclose_histogram_max_val = None
 
         for i, (ann, lbl) in enumerate(pairs):
-            filtered_detections = [d for d in data.detections if (d.label == lbl and d.detector_info.name == ann)]
+            filtered_detections = [
+                d
+                for d in data.detections
+                if (d.label == lbl and d.detector_info.name == ann)
+            ]
 
             if not filtered_detections:
                 continue
@@ -1139,7 +1184,11 @@ class PlotAccessor:
 
         """
         ax = self._get_ax(ax, polar=True)
-        filtered_detections = [d for d in self._data.detections if (d.label == label and d.detector_info.name == annotator)]
+        filtered_detections = [
+            d
+            for d in self._data.detections
+            if (d.label == label and d.detector_info.name == annotator)
+        ]
         result = polar(
             detections=filtered_detections,
             ax=ax,
@@ -1170,7 +1219,11 @@ class PlotAccessor:
         """
         ax = self._get_ax(ax)
         data = self._data
-        filtered_detections = [d for d in data.detections if (d.label == label and d.detector_info.name == annotator)]
+        filtered_detections = [
+            d
+            for d in data.detections
+            if (d.label == label and d.detector_info.name == annotator)
+        ]
 
         heatmap(
             detections=filtered_detections,
@@ -1209,7 +1262,11 @@ class PlotAccessor:
         pairs = list(product(annotator, label))
 
         for i, (ann, lbl) in enumerate(pairs):
-            filtered_detections = [d for d in data.detections if (d.label == lbl and d.detector_info.name == ann)]
+            filtered_detections = [
+                d
+                for d in data.detections
+                if (d.label == lbl and d.detector_info.name == ann)
+            ]
 
             if not filtered_detections:
                 continue
@@ -1246,7 +1303,11 @@ class PlotAccessor:
         """
         ax = self._get_ax(ax)
         data = self._data
-        filtered_detections = [d for d in data.detections if (d.label == label or d.detector_info.name == annotator)]
+        filtered_detections = [
+            d
+            for d in data.detections
+            if (d.label == label or d.detector_info.name == annotator)
+        ]
 
         ax.set_xlim(data.start_datetime, data.end_datetime)
         result = timeline(
@@ -1290,7 +1351,13 @@ class PlotAccessor:
             raise ValueError(msg)
         annotator = [annotator] if isinstance(annotator, str) else annotator
         label = [label] if isinstance(label, str) else label
-        filtered_detections = [d for d in self._data.detections if (d.detector_info.name in annotator and d.label in label)]
+        filtered_detections = [
+            d
+            for d in self._data.detections
+            if (d.detector_info.name in annotator and d.label in label)
+        ]
         return self._tight_layout(
-            plot_annotator_agreement(df=get_count(filtered_detections, bin_size), ax=ax),
+            plot_annotator_agreement(
+                df=get_count(filtered_detections, bin_size), ax=ax
+            ),
         )

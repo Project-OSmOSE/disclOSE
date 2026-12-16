@@ -71,7 +71,6 @@ class DetectionConfig:
 
             object.__setattr__(self, "timebin_origin", get_max_duration(detection))
 
-
     @classmethod
     def empty(cls) -> DetectionConfig:
         """Return a configuration with all fields left at their defaults."""

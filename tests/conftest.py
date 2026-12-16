@@ -147,6 +147,7 @@ RECORDING_PLANNING_CSV = """start_recording,end_recording,start_deployment,end_d
 2025-05-01 01:00:00+0000,2025-07-06 06:00:00+0000,2025-05-01 02:00:00+0000,2025-07-06 04:00:00+0000
 """
 
+
 @pytest.fixture
 def sample_detections() -> list[Detection]:
     return Detection.from_csv(io.StringIO(SAMPLE))
@@ -164,7 +165,9 @@ def sample_df() -> DataFrame:
 
 
 @pytest.fixture
-def sample_detection_data(sample_csv_result: Path) -> DetectionData | list[DetectionData]:
+def sample_detection_data(
+    sample_csv_result: Path,
+) -> DetectionData | list[DetectionData]:
     config = {
         "detection_file": sample_csv_result,
         "filename_format": "%Y_%m_%d_%H_%M_%S",
@@ -174,14 +177,22 @@ def sample_detection_data(sample_csv_result: Path) -> DetectionData | list[Detec
 
 @pytest.fixture
 def sample_df_counts(sample_detections: list[Detection]) -> DataFrame:
-    det = [d for d in sample_detections if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")]
+    det = [
+        d
+        for d in sample_detections
+        if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")
+    ]
     return get_count(det, Timedelta("10min"))
 
 
 @pytest.fixture
 def det_ann1_lbl1(sample_detections: list[Detection]) -> list[Detection]:
     """Weak detections of a single annotator/label pair."""
-    return [d for d in sample_detections if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")]
+    return [
+        d
+        for d in sample_detections
+        if (d.detector_info.name == "ann1" and d.label == "lbl1" and d.type == "WEAK")
+    ]
 
 
 @pytest.fixture
