@@ -174,7 +174,6 @@ class DetectionData:
     -----
     ``reshape`` and ``change_tz`` modify the instance in place.
     Use ``copy`` to work on an independent instance.
-    Equality is identity-based (comparing DataFrames is ambiguous).
 
     Examples
     --------

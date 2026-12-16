@@ -16,7 +16,6 @@ from disclose.utils.metric import (
     _log_detection_results,
     _prepare_annotator_vectors,
     detection_perf,
-    get_detection_timestamps,
 )
 
 # %% _get_classification_timestamps
@@ -165,36 +164,6 @@ def test_prepare_annotator_vectors_reference_not_found(
             df_count,
             ref=("ann1", "laymelli"),
         )
-
-
-# %% get_detection_timestamps
-
-
-def test_get_detection_timestamps(sample_detections: list[Detection]):
-    sample_df_2_ann = [
-        d
-        for d in sample_detections
-        if (d.detector_info.name in ["ann1", "ann2"] and d.label == "lbl1")
-    ]
-
-    timestamps = get_detection_timestamps(
-        sample_df_2_ann,
-        ref=("ann1", "lbl1"),
-    )
-
-    assert set(timestamps) == {
-        "true_positive",
-        "false_positive",
-        "false_negative",
-        "true_negative",
-        "error",
-    }
-
-    assert all(
-        isinstance(timestamp, Timestamp)
-        for values in timestamps.values()
-        for timestamp in values
-    )
 
 
 # %% _get_precision / _get_recall / _get_f_score

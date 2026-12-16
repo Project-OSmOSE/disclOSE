@@ -62,7 +62,7 @@ def histo(
     Parameters
     ----------
     df: DataFrame
-        Data to plot.
+        Detection counts per time bin, as returned by ``get_count``.
     ax : matplotlib.axes.Axes
         Matplotlib Axes object on which to draw the histogram.
     bin_size: Timedelta | BaseOffset
@@ -353,7 +353,8 @@ def plot_annotator_agreement(
     Parameters
     ----------
     df : DataFrame
-        APLOSE-formatted DataFrame containing labels from exactly two annotators.
+        Detection counts per time bin for exactly two label/annotator pairs,
+        as returned by ``get_count``.
     ax : plt.Axes
         Matplotlib axes object where the scatter plot and regression line will be drawn.
 
