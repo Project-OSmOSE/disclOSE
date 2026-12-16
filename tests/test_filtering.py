@@ -17,6 +17,7 @@ from pandas import Series, Timedelta, Timestamp, to_datetime
 
 from disclose.dataclass.detection_config import DetectionConfig
 from disclose.utils.filtering import (
+    _normalize_timezones,
     ensure_no_invalid,
     filter_by_annotator,
     filter_by_confidence,
@@ -415,7 +416,13 @@ def test_normalize_timezone(sample_detections: list[Detection]) -> None:
 
     sample_concat = [d for samples in [sample1, sample2] for d in samples]
 
-    assert sample_concat == sample_detections
+    expected = [(Timestamp(d.begin), Timestamp(d.end)) for d in sample_concat]
+    assert isinstance(get_timezone(sample_concat), list)
+
+    result = _normalize_timezones(sample_concat)
+
+    assert get_timezone(result) == pytz.utc
+    assert [(d.begin, d.end) for d in result] == expected
 
 
 # %% read DataFrame
@@ -738,6 +745,27 @@ def test_parse_unique_timestamps_matches_rowwise_parsing() -> None:
 
     assert set(result) == set(expected)
     assert result == sorted(expected)
+
+
+def test_parse_timestamp_invalid_value() -> None:
+    with pytest.raises(ValueError, match="Failed to parse 'not_a_date'"):
+        parse_timestamp(["not_a_date"], "%Y_%m_%d_%H_%M_%S")
+
+
+def test_empty_detections_have_no_max() -> None:
+    assert get_max_freq([]) is None
+    assert get_max_duration([]) is None
+
+
+def test_update_legacy_dataframe_drops_legacy_when_new_exists(tmp_path: Path) -> None:
+    csv_file = tmp_path / "test.csv"
+    csv_file.write_text(
+        "start_datetime,end_datetime,label,is_box,type\n"
+        "2025-01-01 12:00:00,2025-01-01 12:05:00,whale,0,BOX\n"
+    )
+    df = update_legacy_dataframe(csv_file)
+    assert "is_box" not in df.columns
+    assert df["type"].tolist() == ["BOX"]
 
 
 # %% load_detections

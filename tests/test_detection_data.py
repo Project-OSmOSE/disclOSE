@@ -1174,6 +1174,20 @@ def test_coordinates_override_takes_precedence(
 # %% uncovered plot / constructor branches
 
 
+def test_from_config_sets_coordinates(sample_csv_result: Path) -> None:
+    config = DetectionConfig(
+        detection_file=sample_csv_result,
+        filename_format="%Y_%m_%d_%H_%M_%S",
+    )
+    data = DetectionData.from_config(config, coordinates=(48.39, -4.49))
+    assert data.coordinates == (48.39, -4.49)
+
+
+def test_add_dpm_requires_timebin(sample_detections: list[Detection]) -> None:
+    with pytest.raises(ValueError, match="A time bin is required"):
+        DetectionData(sample_detections).add_dpm()
+
+
 @pytest.mark.parametrize(
     ("annotator", "label", "expected"),
     [
@@ -1219,3 +1233,40 @@ def test_histogram_colors(sample_detections: list[Detection], ax: Axes) -> None:
     )
     facecolors = {patch.get_facecolor() for patch in ax.patches}
     assert facecolors == {to_rgba("red"), to_rgba("blue")}
+
+
+def test_scatter_skips_pair_without_detection(
+    sample_detections: list[Detection], ax: Axes
+) -> None:
+    DetectionData(sample_detections).plot.scatter(
+        annotator=["ann1", "ann5"],
+        label="lbl3",
+        ax=ax,
+    )
+    assert len(ax.collections) == 1
+
+
+def test_feature_effort_requires_detections(ax: Axes) -> None:
+    with pytest.raises(ValueError, match="Detection data are required"):
+        DetectionData().plot.feature(ax=ax, effort=True)
+
+
+def test_feature_rise_set_rejects_several_timezones(
+    sample_detections: list[Detection], ax: Axes
+) -> None:
+    sample_detections[0].begin = sample_detections[0].begin.tz_convert("Etc/GMT-7")
+    data = DetectionData(sample_detections)
+    data.coordinates = (48.39, -4.49)
+    with pytest.raises(ValueError, match="Several timezones not supported"):
+        data.plot.feature(ax=ax, rise_set=True)
+
+
+def test_feature_removes_legend(sample_detections: list[Detection], ax: Axes) -> None:
+    ax.plot([0, 1], [0, 1], label="line")
+    plot = DetectionData(sample_detections).plot
+
+    plot.feature(ax=ax)
+    assert ax.get_legend() is not None
+
+    plot.feature(ax=ax, legend=False)
+    assert ax.get_legend() is None
