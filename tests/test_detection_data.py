@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import pytest
 import pytz
 from matplotlib.axes import Axes
+from matplotlib.colors import to_rgba
 from matplotlib.ticker import MultipleLocator
 from osekit.core.detection import Detection
 from pandas import DataFrame, Timedelta, Timestamp
@@ -1168,3 +1169,53 @@ def test_coordinates_override_takes_precedence(
         48.39,
         -4.49,
     )
+
+
+# %% uncovered plot / constructor branches
+
+
+@pytest.mark.parametrize(
+    ("annotator", "label", "expected"),
+    [
+        pytest.param("ann1", ["lbl1", "lbl2"], ["lbl1", "lbl2"], id="labels"),
+        pytest.param(["ann1", "ann2"], "lbl1", ["ann1", "ann2"], id="annotators"),
+        pytest.param(
+            ["ann1", "ann2"],
+            ["lbl1", "lbl2"],
+            ["ann1 - lbl1", "ann1 - lbl2", "ann2 - lbl1", "ann2 - lbl2"],
+            id="all_pairs",
+        ),
+        pytest.param(
+            ["ann1", "ann5"],
+            ["lbl1", "lbl3"],
+            ["ann1 - lbl1", "ann5 - lbl1", "ann5 - lbl3"],
+            id="pair_without_detection_is_skipped",
+        ),
+    ],
+)
+def test_histogram_legend_labels(
+    sample_detections: list[Detection],
+    ax: Axes,
+    annotator: str | list[str],
+    label: str | list[str],
+    expected: list[str],
+) -> None:
+    DetectionData(sample_detections).plot.histogram(
+        annotator=annotator,
+        label=label,
+        bin_size=Timedelta("1D"),
+        ax=ax,
+    )
+    assert sorted(ax.get_legend_handles_labels()[1]) == expected
+
+
+def test_histogram_colors(sample_detections: list[Detection], ax: Axes) -> None:
+    DetectionData(sample_detections).plot.histogram(
+        annotator=["ann1", "ann2"],
+        label="lbl1",
+        bin_size=Timedelta("1D"),
+        ax=ax,
+        color=["red", "blue"],
+    )
+    facecolors = {patch.get_facecolor() for patch in ax.patches}
+    assert facecolors == {to_rgba("red"), to_rgba("blue")}

@@ -1053,11 +1053,11 @@ class PlotAccessor:
                 kwargs["color"] = color[i]
 
             if len(set(annotators)) == 1:
-                kwargs["label"] = labels[i]
+                kwargs["label"] = lbl
             elif len(set(labels)) == 1:
-                kwargs["label"] = annotators[i]
+                kwargs["label"] = ann
             else:
-                kwargs["label"] = f"{annotators[i]} - {labels[i]}"
+                kwargs["label"] = f"{ann} - {lbl}"
 
             histo(
                 df=get_count(filtered_detections, bin_size),
