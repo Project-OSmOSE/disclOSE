@@ -4,11 +4,6 @@ from pathlib import Path
 
 from osekit.core.detection import Detection
 
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
-os.environ.setdefault("MPLBACKEND", "Agg")
-
 import numpy as np
 import pytest
 import soundfile as sf
@@ -306,7 +301,7 @@ def effort(
 
     return RecordingEffort.from_config(
         config=config,
-        bin_size=Timedelta("1h"),
+        bin_size=Timedelta("1D"),
     )
 
 

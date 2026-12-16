@@ -377,22 +377,15 @@ def get_count(
         bins, bin_size = get_time_range_and_bin_size(datetime_list, bin_size)
         active_starts = bins[:-1]
 
-    labels = [d.label for d in detections]
-    annotators = [d.detector_info.name for d in detections]
-
-    series_list = [
-        [
-            d.begin
-            for d in detections
-            if d.label == label and d.detector_info.name == annotator
-        ]
-        for label, annotator in zip(labels, annotators, strict=False)
-    ]
+    # Group begin timestamps by unique (label, annotator) pair
+    begins: dict[tuple[str, str], list[Timestamp]] = {}
+    for d in detections:
+        begins.setdefault((d.label, d.detector_info.name), []).append(d.begin)
 
     counts_df = DataFrame(index=active_starts)
-    for i, series in enumerate(series_list):
+    for (label, annotator), series in begins.items():
         binned = cut(series, bins=bins, right=False)
-        counts_df[f"{labels[i]}-{annotators[i]}"] = binned.value_counts().sort_index()
+        counts_df[f"{label}-{annotator}"] = binned.value_counts().sort_index()
     return counts_df
 
 
