@@ -433,7 +433,6 @@ def test_plot_histogram_missing_bin_size(
 ) -> None:
     obj = DetectionData(sample_detections)
 
-    monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_detections)
     monkeypatch.setattr(
         "disclose.dataclass.detection_data.histo",
         lambda *args, **kwargs: None,
@@ -457,11 +456,9 @@ def test_plot_histogram_missing_bin_size(
 
 
 def test_plot_agreement_missing_bin_size(
-    monkeypatch, sample_detections: list[Detection]
+    sample_detections: list[Detection],
 ) -> None:
     obj = DetectionData(sample_detections)
-
-    monkeypatch.setattr(obj, "filter_df", lambda annotator, label: sample_detections)
 
     _, ax = plt.subplots()
 

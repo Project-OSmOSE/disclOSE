@@ -28,7 +28,6 @@ from matplotlib.ticker import MultipleLocator
 from osekit.core.detection import Detection
 from pandas import (
     DataFrame,
-    MultiIndex,
     Timedelta,
     date_range,
 )
@@ -315,30 +314,6 @@ class DetectionData:
 
         return None
 
-    @staticmethod
-    def _as_pairs(
-        annotator: str | list[str],
-        label: str | list[str],
-    ) -> list[tuple[str, str]]:
-        """Pair annotators and labels, broadcasting a lone ``str`` if needed."""
-        annotators = (
-            [annotator] * (1 if isinstance(label, str) else len(label))
-            if isinstance(annotator, str)
-            else list(annotator)
-        )
-        labels = (
-            [label] * (1 if isinstance(annotator, str) else len(annotator))
-            if isinstance(label, str)
-            else list(label)
-        )
-        if len(annotators) != len(labels):
-            msg = (
-                f"Length of annotator ({len(annotators)}) and"
-                f" label ({len(labels)}) must match."
-            )
-            raise ValueError(msg)
-        return list(zip(annotators, labels, strict=True))
-
     # %% constructors
 
     @classmethod
@@ -533,63 +508,6 @@ class DetectionData:
         start, end = self.start_datetime, self.end_datetime
         self._start_datetime = None if start is None else start.tz_convert(tz)
         self._end_datetime = None if end is None else end.tz_convert(tz)
-
-    def filter_df(
-        self,
-        annotator: str | list[str],
-        label: str | list[str],
-    ) -> DataFrame:
-        """Filter the detections on annotator/label pairs.
-
-        Annotators and labels are paired element-wise (not as a cross-product):
-        ``(["a1", "a2"], ["l1", "l2"])`` selects ``(a1, l1)`` and ``(a2, l2)``.
-        A lone ``str`` is broadcast to the length of the other argument.
-
-        Parameters
-        ----------
-        annotator: str | list[str]
-            The annotator or list of annotators to filter.
-        label: str | list[str]
-            The label or list of labels to filter.
-
-        Returns
-        -------
-        The filtered DataFrame, with a reset index.
-
-        Raises
-        ------
-        ValueError
-            If annotator or label are unknown, if the lists differ in length,
-            or if a pair has no detection.
-
-        """
-        pairs = self._as_pairs(annotator, label)
-        known_annotators = get_annotators(self.detections)
-        known_annotators = (
-            [known_annotators]
-            if isinstance(known_annotators, str)
-            else known_annotators
-        )
-        known_labels = get_labels(self.detections)
-        known_labels = [known_labels] if isinstance(known_labels, str) else known_labels
-
-        for ant, lbl in pairs:
-            if ant not in known_annotators:
-                msg = f'Annotator "{ant}" not in `Detection` list'
-                raise ValueError(msg)
-            if lbl not in known_labels:
-                msg = f'Label "{lbl}" not in `Detection` list'
-                raise ValueError(msg)
-            if not [
-                d
-                for d in self.detections
-                if (d.label == lbl and d.detector_info.name == annotator)
-            ]:
-                msg = f"No detection with annotator '{ant}' / label '{lbl}'"
-                raise ValueError(msg)
-
-        mask = MultiIndex.from_frame(self.df[["annotator", "label"]]).isin(pairs)
-        return self.df.loc[mask].reset_index(drop=True)
 
     def filter(
         self,
@@ -1249,7 +1167,7 @@ class PlotAccessor:
         ax: Axes | None
             Optional Axes to plot on; created automatically when omitted.
         annotator, label: str | list[str]
-            Selection, see :meth:`DetectionData.filter_df`.
+            Selection.
         **kwargs
             Additional styling options forwarded to ``ax.scatter``.
 
