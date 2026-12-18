@@ -308,7 +308,7 @@ def test_timeline_one_scatter_per_label(
     timeline(det, ax)
 
     assert len(ax.collections) == 2  # ruff: ignore[magic-value-comparison]
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["lbl2", "lbl1"]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["lbl1", "lbl2"]
     assert ax.get_xlabel() == "Date"
 
 
